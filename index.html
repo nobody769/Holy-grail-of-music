@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://www.googleapis.com; img-src 'self' https://i.ytimg.com data:; base-uri 'none'; form-action 'none'">
 <title>Holy Grail of Music</title>
 <meta name="description" content="A growing list of the greatest songs ever made.">
 <meta name="theme-color" content="#4a0f20">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css">
-<script src="/static/app.js" defer></script>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="js/app.js" type="module"></script>
 </head>
 <body>
 <header>
@@ -68,8 +69,14 @@
     <p>Everyone knows admin / admin, so it only works once. Choose your own details to continue.</p>
     <label>Your name <input name="name" required maxlength="60" autocomplete="name"></label>
     <label>New username <input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-    <label>New password, at least 8 characters <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+    <label>New password, at least 12 characters <input name="password" type="password" required minlength="12" autocomplete="new-password"></label>
     <label>New password again <input name="again" type="password" required autocomplete="new-password"></label>
+    <h3>Two keys, only needed once</h3>
+    <p>They let this page save songs and read their names. They're stored encrypted, and only a correct login opens them.</p>
+    <p><a href="https://github.com/settings/personal-access-tokens/new?name=Holy+Grail+of+Music&amp;description=Lets+the+music+list+save+songs&amp;target_name=nobody769&amp;expires_in=365&amp;contents=write" target="_blank" rel="noopener">Open GitHub's key page</a>. Under Repository access choose <b>Only select repositories</b> and pick Holy-grail-of-music. Then generate and copy the key.</p>
+    <label>GitHub key <input name="github" type="password" required autocomplete="off" placeholder="github_pat_…"></label>
+    <p><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Open Google's YouTube page</a> and press Enable. Then go to Credentials, Create credentials, API key, and copy it.</p>
+    <label>YouTube key <input name="youtube" type="password" required autocomplete="off"></label>
     <p class="error" role="alert"></p>
     <div class="buttons"><button class="gold">Save and continue</button><button type="button" class="plain" id="setup-logout">Log out</button></div>
   </form>
@@ -87,7 +94,7 @@
         <label>Name <input name="name" required maxlength="60" autocomplete="off"></label>
         <label>Username <input name="username" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
       </div>
-      <label>Password, at least 8 characters <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <label>Password, at least 12 characters <input name="password" type="password" required minlength="12" autocomplete="new-password"></label>
       <p class="error" role="alert"></p>
       <button class="gold">Add account</button>
     </form>
@@ -98,10 +105,20 @@
       <label>Name <input name="name" required maxlength="60" autocomplete="name"></label>
       <label>Username <input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
     </div>
-    <label>New password, leave empty to keep the old one <input name="password" type="password" minlength="8" autocomplete="new-password"></label>
-    <label>Current password <input name="current_password" type="password" required autocomplete="current-password"></label>
+    <label>New password, leave empty to keep the old one <input name="password" type="password" minlength="12" autocomplete="new-password"></label>
+    <label>Current password <input name="current" type="password" required autocomplete="current-password"></label>
     <p class="error" role="alert"></p>
     <button class="gold">Save changes</button>
+  </form>
+  <form id="new-keys">
+    <h3>Replace the keys</h3>
+    <p>Needed when the GitHub key expires, which is after a year. Leave a field empty to keep that key.</p>
+    <p><a href="https://github.com/settings/personal-access-tokens/new?name=Holy+Grail+of+Music&amp;description=Lets+the+music+list+save+songs&amp;target_name=nobody769&amp;expires_in=365&amp;contents=write" target="_blank" rel="noopener">Open GitHub's key page</a>. Under Repository access choose <b>Only select repositories</b> and pick Holy-grail-of-music. Then generate and copy the key.</p>
+    <label>New GitHub key <input name="github" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+    <p><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Open Google's YouTube page</a> and press Enable. Then go to Credentials, Create credentials, API key, and copy it.</p>
+    <label>New YouTube key <input name="youtube" type="password" autocomplete="off"></label>
+    <p class="error" role="alert"></p>
+    <button class="gold">Replace keys</button>
   </form>
   <div class="buttons"><button type="button" class="plain" data-close>Close</button></div>
 </dialog>
@@ -124,14 +141,15 @@
 
 <dialog id="zip-dialog" aria-labelledby="zip-title">
   <h2 id="zip-title">Download all songs</h2>
-  <p id="zip-text"></p>
-  <progress id="zip-bar" aria-label="Songs downloaded"></progress>
-  <pre id="zip-command" hidden></pre>
-  <ul id="zip-failed"></ul>
+  <p>A web page can't download from YouTube by itself, so a small downloader does it on your computer. It gets every song as an mp3 with yt-dlp and puts them in one zip.</p>
+  <h3>Windows</h3>
+  <p>Save this file and double-click it. The zip appears next to it. If Windows warns you, choose More info and Run anyway.</p>
+  <p><a class="gold" href="Holy-Grail-downloader.bat" download>Save the downloader</a></p>
+  <h3>Linux and Mac</h3>
+  <p>Paste this into a terminal. The zip appears in the folder the terminal is in.</p>
+  <pre id="zip-command"></pre>
   <div class="buttons">
-    <a id="zip-save" class="gold" href="/api/zip/file" download hidden>Save zip</a>
-    <button id="zip-again" class="gold" hidden>Build it again</button>
-    <button id="zip-cancel" class="plain">Cancel download</button>
+    <button type="button" id="zip-copy" class="gold">Copy command</button>
     <button type="button" class="plain" data-close>Close</button>
   </div>
 </dialog>

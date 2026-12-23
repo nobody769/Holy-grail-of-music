@@ -1,6 +1,0 @@
-flask>=3.1
-waitress>=3.0
-yt-dlp[default,deno]
-imageio-ffmpeg>=0.6
-mutagen>=1.47
-psycopg[binary]>=3.2

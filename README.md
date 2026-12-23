@@ -1,49 +1,38 @@
 # Holy Grail of Music
 
-A shared list of the greatest songs. Paste a YouTube link to a song or playlist and it fills in the song, artist and length.
+A shared list of the greatest songs: **<https://nobody769.github.io/Holy-grail-of-music/>**
 
-- Anyone with the address can look at the list. Only people with an account can change it.
+- Paste a YouTube link to a song or playlist and it fills in the song, artist and length.
+- Anyone can look at the list. Only people with an account can change it.
 - The same song is recognised even when it comes from a different video. Live versions, remixes and covers count as different songs. If it guesses wrong, press **Add anyway**.
-- **Download all as zip** gets every song as an mp3 with [yt-dlp](https://github.com/yt-dlp/yt-dlp). You need to be logged in.
-- **Settings** is where accounts are added and deleted.
+- **Download all as zip** gives you a small downloader that gets every song as an mp3 with [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-The first login is `admin` / `admin`. It makes you choose a new username, name and password straight away. This repository is public, so **log in before you give anyone the address**.
+## First login
 
-## Put it online
+Log in with `admin` / `admin`. You then choose your own username, name and password, and paste two keys:
 
-### Option 1: from your own computer
+1. **GitHub key**, so the page can save songs: [create it here](https://github.com/settings/personal-access-tokens/new?name=Holy+Grail+of+Music&description=Lets+the+music+list+save+songs&target_name=nobody769&expires_in=365&contents=write). Under Repository access choose **Only select repositories** and pick only `Holy-grail-of-music`.
+2. **YouTube key**, so the page can read names and lengths: [enable YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com), then Credentials, Create credentials, API key.
 
-Everything works, including the zip button. The site is online while the computer is on.
+After that, add your friends in **Settings**. They only need their username and password.
 
-1. Install [Python](https://www.python.org/downloads/) 3.10 or newer.
-2. Run `./start.sh` on Linux or Mac, or double-click `start.bat` on Windows.
-3. Open <http://localhost:8000>, log in with `admin` / `admin` and choose your own details.
-4. Install [Tailscale](https://tailscale.com/download), sign in, and run `sudo tailscale funnel --bg 8000` (without `sudo` on Windows, in a terminal opened as administrator). It prints an `https://….ts.net` address that works for everyone. Your friend doesn't need Tailscale.
+The GitHub key expires after a year. Make a new one and paste it in Settings under **Replace the keys**.
 
-The list and the downloaded songs are in the `data` folder. Copy that folder to back them up.
+## How it works without a server
 
-### Option 2: Render, a free cloud host
+The page runs on GitHub Pages. The list and the accounts are two files on the [`data` branch](../../tree/data), and every change is a commit, so anything deleted by mistake can be restored from the history.
 
-The site stays online without your computer. It falls asleep after 15 quiet minutes and then takes about a minute to wake up. YouTube usually blocks downloads from cloud servers, so expect to build the zip on your own computer (see below).
+The two keys are stored there encrypted, and only a correct password opens them. Things to know:
 
-1. Make a free Postgres database at [Neon](https://neon.tech) and copy its connection string. This is where the list is kept.
-2. Make a YouTube key: in the [Google Cloud console](https://console.cloud.google.com/apis/library/youtube.googleapis.com) enable **YouTube Data API v3**, then create an API key under Credentials. This is how the cloud version reads names and lengths.
-3. At [Render](https://dashboard.render.com/blueprints) choose **New Blueprint**, pick this repository, and paste the two values as `DATABASE_URL` and `YOUTUBE_API_KEY`.
-4. Open the address Render gives you and log in with `admin` / `admin` right away.
+- The encrypted file is public, so anyone can try to guess passwords on their own computer. Use long ones that you don't use anywhere else.
+- Everyone with an account can use the GitHub key, which can change this whole repository. Only give accounts to people you trust.
+- Deleting an account stops that login. If you no longer trust the person, also replace the GitHub key in Settings and delete the old one [on GitHub](https://github.com/settings/personal-access-tokens).
+- Names and usernames are public.
 
-To get the zip, download this project and run this in its folder:
+Forgot the main password? Edit `accounts.json` on the `data` branch so it contains only `[]`. Then `admin` / `admin` works again, and all accounts have to be made again. The songs stay.
 
-```
-pip install -r requirements.txt
-python download_zip.py https://your-site.onrender.com
-```
-
-## Good to know
-
-- Forgot the main password? Run `./start.sh reset-admin` (or `start.bat reset-admin`). It becomes `admin` / `admin` again.
-- If downloads stop working, restart the site. Starting it updates yt-dlp, which keeps up with changes at YouTube.
-- YouTube's terms don't allow downloading without permission, and most hits are copyrighted. Keep the zip to yourself.
+YouTube's terms don't allow downloading without permission, and most hits are copyrighted. Keep the zip to yourself.
 
 ## Working on the code
 
-`app.py` is the server, `grail/` has the database, YouTube, duplicate matching and zip code, and `static/` is the page. Run the tests with `pip install pytest` and `pytest`.
+There is no build step. Run `python -m http.server` and open <http://localhost:8000>; it uses the real list. Tests: `npm test`, and `pytest tests` for the downloader.

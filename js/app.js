@@ -1,26 +1,18 @@
-"use strict";
-const $ = (id) => document.getElementById(id);
-let songs = [], me = null, fresh = new Set(), zipTimer = null;
+import * as accounts from "./accounts.js";
+import * as list from "./songs.js";
+import { fetchVideo } from "./youtube.js";
 
-async function api(method, path, body) {
-  let response;
-  try {
-    response = await fetch("/api" + path, {
-      method,
-      headers: { "X-Grail": "1", ...(body && { "Content-Type": "application/json" }) },
-      body: body && JSON.stringify(body),
-    });
-  } catch {
-    throw new Error("Can't reach the site. Check your connection and try again.");
-  }
-  const data = await response.json().catch(() => null);
-  if (response.ok && data) return data;
-  if (response.status === 401 && me) {
-    me = null;
-    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-    showUser();
-  }
-  throw new Error(data?.error || "The site didn't answer properly. Try again in a moment.");
+const $ = (id) => document.getElementById(id);
+let songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0;
+
+/* The login is remembered in this browser until you log out. */
+const memory = {
+  get() { try { return JSON.parse(localStorage.getItem("holy-grail")); } catch { return null; } },
+  set(value) { try { value ? localStorage.setItem("holy-grail", JSON.stringify(value)) : localStorage.removeItem("holy-grail"); } catch { /* private window */ } },
+};
+function setMe(session) {
+  me = session;
+  memory.set(session);
 }
 
 function el(tag, props = {}, ...children) {
@@ -59,16 +51,16 @@ function icon(path) {
 
 function spine(song) {
   const li = el("li", { className: `spine ${colour(song.artist)}` },
-    el("img", { src: `https://i.ytimg.com/vi/${song.video_id}/mqdefault.jpg`, alt: "", loading: "lazy" }),
+    el("img", { src: `https://i.ytimg.com/vi/${song.id}/mqdefault.jpg`, alt: "", loading: "lazy" }),
     el("div", { className: "names" },
-      el("a", { href: `https://www.youtube.com/watch?v=${song.video_id}`, target: "_blank", rel: "noopener",
-        textContent: song.title, title: `${song.title}, added by ${song.added_by}` }),
+      el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener",
+        textContent: song.title, title: `${song.title}, added by ${song.by}` }),
       el("span", { className: "artist", textContent: song.artist })),
     el("span", { className: "length", textContent: clock(song.duration), title: song.duration ? "" : "Length unknown" }));
   // 2 minutes or less = shortest spine, 7 minutes or more = full width.
   const share = Math.min(1, Math.max(0, ((song.duration || 0) - 120) / 300));
   li.style.setProperty("--w", `${64 + 36 * share}%`);
-  if (fresh.has(song.video_id)) li.classList.add("new");
+  if (fresh.has(song.id)) li.classList.add("new");
   if (me) {
     const edit = el("button", { type: "button", title: "Edit", onclick: () => openEdit(song) }, icon("M4 20l1-5L16 4l4 4L9 19z"));
     const remove = el("button", { type: "button", title: "Remove", onclick: () => removeSong(song) }, icon("M6 6l12 12M18 6L6 18"));
@@ -102,20 +94,18 @@ function render() {
       : "The list is empty. Log in to add the first song.";
 }
 
-async function loadSongs() {
-  songs = (await api("GET", "/songs")).songs;
+function show(newSongs) {
+  songs = newSongs;
+  loadedAt = Date.now();
   render();
-  if (me && !me.must_change) checkZip();
 }
+const loadSongs = async () => show(await list.load(me));
 
 function showUser() {
-  const inside = me && !me.must_change;
   $("open-login").hidden = !!me;
-  $("logout").hidden = !me;
-  $("open-settings").hidden = $("tools").hidden = $("who").hidden = !inside;
-  $("who").textContent = inside ? me.name : "";
-  if (!inside) $("report").hidden = true;
-  if (me?.must_change && !$("setup-dialog").open) $("setup-dialog").showModal();
+  $("logout").hidden = $("open-settings").hidden = $("tools").hidden = $("who").hidden = !me;
+  $("who").textContent = me ? me.name : "";
+  if (!me) $("report").hidden = true;
   render();
 }
 
@@ -124,7 +114,7 @@ function showUser() {
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
 // Browsers let a second Escape close any dialog, so this one comes straight back until setup is done.
 $("setup-dialog").addEventListener("cancel", (e) => e.preventDefault());
-$("setup-dialog").addEventListener("close", () => { if (me?.must_change) $("setup-dialog").showModal(); });
+$("setup-dialog").addEventListener("close", () => { if (setupMode) $("setup-dialog").showModal(); });
 
 function onSubmit(id, action) {
   $(id).addEventListener("submit", async (e) => {
@@ -161,67 +151,91 @@ function ask(title, text, options) {
 
 $("open-login").onclick = () => { $("login").reset(); $("login").querySelector(".error").textContent = ""; $("login-dialog").showModal(); };
 
-onSubmit("login", async (data, form) => {
-  me = (await api("POST", "/login", data)).user;
+onSubmit("login", async ({ username, password }, form) => {
+  const result = await accounts.login(username, password);
+  if (!result) throw new Error("Wrong username or password.");
   form.reset();
   $("login-dialog").close();
+  if (result === "setup") {
+    setupMode = true;
+    $("setup-dialog").showModal();
+    return;
+  }
+  setMe(result);
   showUser();
-  if (!me.must_change) checkZip();
 });
 
-async function logout() {
-  await api("POST", "/logout").catch(() => {});
-  me = null;
-  clearTimeout(zipTimer);
+function logout() {
+  setupMode = false;
+  setMe(null);
   document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   showUser();
 }
 $("logout").onclick = $("setup-logout").onclick = logout;
 
+/** Look up one well-known video, so a bad YouTube key is caught while pasting it. */
+const tryYoutubeKey = (key) => fetchVideo(key.trim(), "dQw4w9WgXcQ");
+
 onSubmit("setup", async (data, form) => {
   if (data.password !== data.again) throw new Error("The two passwords aren't the same.");
-  me = (await api("PUT", "/me", data)).user;
+  await tryYoutubeKey(data.youtube);
+  setMe(await accounts.setup(data));
+  setupMode = false;
   form.reset();
   $("setup-dialog").close();
   showUser();
 });
 
 async function loadUsers() {
-  const { users } = await api("GET", "/users");
+  const users = await accounts.list(me);
   $("users").replaceChildren(...users.map((u) => el("li", {},
-    el("span", { className: "who" }, el("b", { textContent: u.name }), ` ${u.username}${u.is_main ? ", main account" : ""}${u.id === me.id ? " (you)" : ""}`),
-    u.is_main || u.id === me.id ? null : el("button", {
+    el("span", { className: "who" }, el("b", { textContent: u.name }), ` ${u.username}${u.main ? ", main account" : ""}${u.id === me.id ? " (you)" : ""}`),
+    u.main || u.id === me.id ? null : el("button", {
       type: "button", className: "plain", textContent: "Delete",
       onclick: async () => {
-        if (!await ask(`Delete ${u.name}'s account?`, "They can no longer log in. Songs they added stay in the list.", [["Delete account", true], ["Cancel", null]])) return;
-        await api("DELETE", `/users/${u.id}`).catch((e) => { $("new-user").querySelector(".error").textContent = e.message; });
-        loadUsers().catch(() => {});
+        if (!await ask(`Delete ${u.name}'s account?`,
+          "They can no longer log in, and their songs stay in the list. If you don't trust them any more, also replace the GitHub key below and delete the old one on GitHub, because a skilled person could have kept a copy.",
+          [["Delete account", true], ["Cancel", null]])) return;
+        try {
+          await accounts.remove(me, u.id);
+          await loadUsers();
+        } catch (e) {
+          settingsError(e);
+        }
       },
     }))));
 }
+const settingsError = (e) => { $("new-user").querySelector(".error").textContent = e.message; };
 
-$("open-settings").onclick = async () => {
+$("open-settings").onclick = () => {
   const form = $("my-account");
-  form.reset();
-  $("new-user").reset();
+  for (const id of ["my-account", "new-user", "new-keys"]) $(id).reset();
   document.querySelectorAll("#settings-dialog .error").forEach((p) => { p.textContent = ""; });
   form.elements.name.value = me.name;
   form.elements.username.value = me.username;
   $("settings-dialog").showModal();
-  loadUsers().catch((e) => { $("new-user").querySelector(".error").textContent = e.message; });
+  loadUsers().catch(settingsError);
 };
 
 onSubmit("new-user", async (data, form) => {
-  await api("POST", "/users", data);
+  await accounts.add(me, data);
   form.reset();
   await loadUsers();
 });
 
 onSubmit("my-account", async (data) => {
-  me = (await api("PUT", "/me", data)).user;
+  setMe(await accounts.change(me, data));
   $("settings-dialog").close();
   showUser();
   say("Your account was changed.");
+});
+
+onSubmit("new-keys", async (data) => {
+  if (!data.github.trim() && !data.youtube.trim()) throw new Error("Paste at least one new key.");
+  if (data.youtube.trim()) await tryYoutubeKey(data.youtube);
+  setMe(await accounts.replaceKeys(me, data));
+  $("settings-dialog").close();
+  say("The keys were replaced for every account. Everyone else has to log out and in again.");
 });
 
 /* ---------- songs ---------- */
@@ -235,18 +249,17 @@ function say(text, items = []) {
 
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function duplicateRow(d) {
-  const same = d.same_video ? "the same video is already in the list"
-    : `already in the list as ${d.existing.title} by ${d.existing.artist}`;
-  const button = d.same_video ? null : el("button", { type: "button", className: "quiet", textContent: "Add anyway" });
-  const row = el("li", {}, el("span", { textContent: `${d.title} by ${d.artist}: ${same}` }), button);
+function duplicateRow({ song, sameVideo, twin }) {
+  const same = sameVideo ? "the same video is already in the list" : `already in the list as ${twin.title} by ${twin.artist}`;
+  const button = sameVideo ? null : el("button", { type: "button", className: "quiet", textContent: "Add anyway" });
+  const row = el("li", {}, el("span", { textContent: `${song.title} by ${song.artist}: ${same}` }), button);
   if (button) button.onclick = async () => {
     button.disabled = true;
     try {
-      await api("POST", "/songs", { url: d.video_id, force: true });
-      fresh.add(d.video_id);
+      const result = await list.add(me, song.id, { force: true });
+      fresh.add(song.id);
       button.replaceWith("Added");
-      await loadSongs();
+      show(result.songs);
     } catch (e) {
       button.disabled = false;
       row.firstChild.textContent = e.message;
@@ -260,15 +273,15 @@ onSubmit("add", async ({ url }, form) => {
   button.textContent = "Adding…";
   $("report").hidden = true;
   try {
-    let result = await api("POST", "/songs", { url });
+    let result = await list.add(me, url);
     if (result.choose) {
       const take = await ask("Song or playlist?", "This link is a song inside a playlist.",
         [["Add the whole playlist", "playlist"], ["Add only the song", "song"], ["Cancel", null]]);
       if (!take) return;
-      result = await api("POST", "/songs", { url, take });
+      result = await list.add(me, url, { take });
     }
     form.reset();
-    result.added.forEach((s) => fresh.add(s.video_id));
+    result.added.forEach((s) => fresh.add(s.id));
     const { added, duplicates, unavailable, playlist } = result, parts = [];
     if (added.length === 1) parts.push(`Added ${added[0].title} by ${added[0].artist}.`);
     else if (added.length) parts.push(`Added ${count(added.length, "song")}.`);
@@ -278,7 +291,7 @@ onSubmit("add", async ({ url }, form) => {
     say(parts.join(" "), duplicates.map(duplicateRow));
     $("search").value = "";
     $("sort").value = "new";
-    await loadSongs();
+    show(result.songs);
   } finally {
     button.textContent = "Add";
   }
@@ -294,16 +307,14 @@ function openEdit(song) {
   $("edit-dialog").showModal();
 }
 onSubmit("edit", async (data) => {
-  await api("PUT", `/songs/${editing.id}`, data);
+  show(await list.edit(me, editing.id, data));
   $("edit-dialog").close();
-  await loadSongs();
 });
 
 async function removeSong(song) {
   if (!await ask("Remove this song?", `${song.title} by ${song.artist} will leave the list.`, [["Remove song", true], ["Cancel", null]])) return;
   try {
-    await api("DELETE", `/songs/${song.id}`);
-    await loadSongs();
+    show(await list.remove(me, song));
   } catch (e) {
     say(e.message);
   }
@@ -313,57 +324,41 @@ $("search").oninput = $("sort").onchange = render;
 
 /* ---------- zip ---------- */
 
-$("zip").onclick = async () => {
+const site = new URL("./", location.href).href;
+$("zip-command").textContent = `curl -LsSf https://astral.sh/uv/install.sh | sh; ~/.local/bin/uv run --refresh ${site}download_zip.py`;
+$("zip").onclick = () => {
+  $("zip-copy").textContent = "Copy command";
+  $("zip-dialog").showModal();
+};
+$("zip-copy").onclick = async () => {
   try {
-    const state = await api("GET", "/zip");
-    showZip(state.status === "idle" || state.status === "failed" ? await api("POST", "/zip") : state);
-    $("zip-dialog").showModal();
-  } catch (e) {
-    say(e.message);
+    await navigator.clipboard.writeText($("zip-command").textContent);
+    $("zip-copy").textContent = "Copied";
+  } catch {
+    getSelection().selectAllChildren($("zip-command"));
   }
 };
-$("zip-again").onclick = () => api("POST", "/zip").then(showZip, (e) => { $("zip-text").textContent = e.message; });
-$("zip-cancel").onclick = async () => {
-  await api("DELETE", "/zip").catch(() => {});
-  $("zip-dialog").close();
-};
-
-function checkZip() {
-  clearTimeout(zipTimer);
-  api("GET", "/zip").then(showZip, () => { if (me) zipTimer = setTimeout(checkZip, 5000); });
-}
-
-function showZip(state) {
-  clearTimeout(zipTimer);
-  const running = state.status === "running", ready = state.status === "ready", failed = state.failed || [];
-  $("zip").textContent = running ? `Downloading ${state.done + 1} of ${state.total}` : ready ? "Zip is ready" : "Download all as zip";
-  $("zip-bar").hidden = $("zip-cancel").hidden = !running;
-  $("zip-bar").max = state.total || 1;
-  $("zip-bar").value = state.done || 0;
-  $("zip-save").hidden = !ready;
-  $("zip-again").hidden = !ready && state.status !== "failed";
-  $("zip-again").className = ready ? "plain" : "gold";
-  $("zip-command").hidden = !state.blocked;
-  $("zip-command").textContent = `python download_zip.py ${location.origin}`;
-  $("zip-save").textContent = `Save zip (${Math.max(1, Math.round((state.size || 0) / 1e6))} MB)`;
-  $("zip-failed").replaceChildren(...failed.map((f) => el("li", { textContent: `${f.title} by ${f.artist}: ${f.reason}` })));
-  $("zip-text").textContent =
-    running ? `Song ${Math.min(state.done + 1, state.total)} of ${state.total}: ${state.current}. You can close this window, it keeps going.`
-      : ready ? `${count(state.total - failed.length, "song")} packed.${failed.length ? ` ${count(failed.length, "song")} couldn't be downloaded:` : ""}`
-        : state.blocked ? "YouTube is blocking downloads from this server. Build the zip on your own computer instead: get the project from GitHub and run this in its folder."
-          : state.error || "";
-  if (running) zipTimer = setTimeout(checkZip, 1500);
-}
 
 /* ---------- start ---------- */
 
-(async () => {
+// Coming back to the tab shows what your friend added meanwhile.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - loadedAt > 60_000) loadSongs().catch(() => {});
+});
+
+me = memory.get();
+showUser();
+$("empty").hidden = true;
+try {
+  await loadSongs();
+} catch (e) {
+  $("empty").hidden = false;
+  $("empty").textContent = e.message;
+}
+if (me) {
   try {
-    me = (await api("GET", "/me")).user;
+    const session = await accounts.stillValid(me);
+    setMe(session);
     showUser();
-    await loadSongs();
-  } catch (e) {
-    $("empty").hidden = false;
-    $("empty").textContent = e.message;
-  }
-})();
+  } catch { /* offline: keep the login, saving will tell what's wrong */ }
+}

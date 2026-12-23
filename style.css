@@ -83,7 +83,8 @@ h2 { font: 400 1.9rem/1.1 Shrikhand, serif; color: var(--gold); margin: 0 0 1rem
 h3 { font-size: 1.375rem; line-height: 1.2; margin: 0 0 .5rem; color: #fff; }
 dialog p { margin: 0 0 1rem; }
 dialog label { margin-bottom: 1rem; }
-dialog section, #my-account { margin-bottom: 2rem; }
+dialog p a:not(.gold) { color: #fff; }
+dialog section, #my-account, #new-keys { margin-bottom: 2rem; }
 #new-user { margin-top: 1.75rem; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 .buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
@@ -93,10 +94,7 @@ dialog section, #my-account { margin-bottom: 2rem; }
 #users li { display: flex; align-items: center; gap: .75rem; min-height: 3rem; border-bottom: 1px solid var(--wine-light); }
 #users .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #users b { color: #fff; font-weight: 650; }
-progress { width: 100%; height: 1rem; accent-color: var(--gold); margin-bottom: 1rem; }
 pre { background: var(--wine); padding: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
-#zip-failed { padding-left: 1.1rem; margin: 0 0 1rem; max-height: 12rem; overflow: auto; }
-#zip-failed:empty { display: none; }
 
 @media (max-width: 46rem) {
   #tools { flex-direction: column; align-items: stretch; }
