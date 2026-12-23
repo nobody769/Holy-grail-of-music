@@ -366,8 +366,8 @@ onSubmit("add", async ({ url }, form) => {
     if (duplicates.length) parts.push(playlist ? `Skipped ${count(duplicates.length, "duplicate")}.` : "You already have this song.");
     if (unavailable) parts.push(`${count(unavailable, "private or deleted video")} left out.`);
     say(parts.join(" "), duplicates.map(duplicateRow));
+    if (added.length === 1) $("report").querySelector("p").append(" ", el("button", { type: "button", className: "link", textContent: "Show it in the list", onclick: () => reveal(added[0].id) }));
     $("search").value = "";
-    $("sort").value = "new";
     show(result.songs);
   } finally {
     button.textContent = "Add";
@@ -442,7 +442,25 @@ async function removeSong(song) {
   }
 }
 
-$("search").oninput = $("sort").onchange = render;
+/** Scrolls to a song and flashes it. */
+function reveal(id) {
+  $("search").value = "";
+  render();
+  const row = [...$("songs").querySelectorAll(".spine")].find((li) => li.dataset.id === id);
+  if (!row) return;
+  row.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  row.classList.add("flash");
+}
+
+$("search").oninput = render;
+$("sort").onchange = () => {
+  try { localStorage.setItem("holy-grail-sort", $("sort").value); } catch { /* private window */ }
+  render();
+};
+try {
+  const saved = localStorage.getItem("holy-grail-sort");
+  if ([...$("sort").options].some((o) => o.value === saved)) $("sort").value = saved;
+} catch { /* private window */ }
 
 /* ---------- player ---------- */
 
