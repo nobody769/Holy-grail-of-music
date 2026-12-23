@@ -1,9 +1,10 @@
 import * as accounts from "./accounts.js";
 import * as list from "./songs.js";
+import { Player } from "./player.js";
 import { fetchVideo } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
-let songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0;
+let shownIds = [], songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0;
 
 /* The login is remembered in this browser until you log out. */
 const memory = {
@@ -51,12 +52,14 @@ function icon(path) {
 
 function spine(song) {
   const li = el("li", { className: `spine ${colour(song.artist)}` },
-    el("img", { src: `https://i.ytimg.com/vi/${song.id}/mqdefault.jpg`, alt: "", loading: "lazy" }),
+    el("button", { type: "button", className: "play", onclick: () => (song.id === current ? player.toggle() : play(song.id, shownIds)) },
+      el("img", { src: `https://i.ytimg.com/vi/${song.id}/mqdefault.jpg`, alt: "", loading: "lazy" })),
     el("div", { className: "names" },
       el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener",
         textContent: song.title, title: `${song.title}, added by ${song.by}` }),
       el("span", { className: "artist", textContent: song.artist })),
     el("span", { className: "length", textContent: clock(song.duration), title: song.duration ? "" : "Length unknown" }));
+  li.dataset.id = song.id;
   // 2 minutes or less = shortest spine, 7 minutes or more = full width.
   const share = Math.min(1, Math.max(0, ((song.duration || 0) - 120) / 300));
   li.style.setProperty("--w", `${64 + 36 * share}%`);
@@ -80,7 +83,9 @@ function render() {
   if (sort === "title") shown.sort(by("title"));
   if (sort === "artist") shown.sort((a, b) => by("artist")(a, b) || by("title")(a, b));
   if (sort === "length") shown.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+  shownIds = shown.map((s) => s.id);
   $("songs").replaceChildren(...shown.map(spine));
+  showPlaying();
   fresh.clear();
 
   const seconds = songs.reduce((n, s) => n + (s.duration || 0), 0);
@@ -315,12 +320,102 @@ async function removeSong(song) {
   if (!await ask("Remove this song?", `${song.title} by ${song.artist} will leave the list.`, [["Remove song", true], ["Cancel", null]])) return;
   try {
     show(await list.remove(me, song));
+    if (song.id === current) closePlayer();
   } catch (e) {
     say(e.message);
   }
 }
 
 $("search").oninput = $("sort").onchange = render;
+
+/* ---------- player ---------- */
+
+const ICONS = { play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
+let current = null, queue = [], misses = 0, skipTimer = null;
+
+const player = new Player($("player-video"), {
+  state(playing) {
+    if (playing) {
+      misses = 0;
+      $("player-note").hidden = true;
+    }
+    showPlaying();
+  },
+  ended: () => step(1),
+  error(code) {
+    const song = songs.find((s) => s.id === current);
+    const why = code === 101 || code === 150 ? "The owner only allows this one on YouTube." : code === 100 ? "This video was removed or is private." : "YouTube can't play this one here.";
+    misses++;
+    const goOn = misses < 5 && nextId(1);
+    $("player-note").replaceChildren(why + (goOn ? " Playing the next song. " : " "),
+      ...(song ? [el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener", textContent: "Open on YouTube" })] : []));
+    $("player-note").hidden = false;
+    clearTimeout(skipTimer);
+    if (goOn) skipTimer = setTimeout(() => step(1, true), 4000);
+  },
+});
+
+/** Plays a song; the songs around it in the list, as sorted and searched right now, become the queue. */
+function play(id, ids = queue, keepNote = false) {
+  const song = songs.find((s) => s.id === id);
+  if (!song) return;
+  clearTimeout(skipTimer);
+  current = id;
+  queue = ids;
+  $("player").className = colour(song.artist);
+  $("player-title").textContent = song.title;
+  $("player-artist").textContent = song.artist;
+  if (!keepNote) $("player-note").hidden = true;
+  $("player").hidden = false;
+  document.body.classList.add("has-player");
+  player.load(id, `${song.title} by ${song.artist}`);
+  showPlaying();
+}
+
+/** The nearest song in that direction that is still in the list. */
+function nextId(direction) {
+  for (let i = queue.indexOf(current) + direction; i >= 0 && i < queue.length; i += direction) {
+    if (songs.some((s) => s.id === queue[i])) return queue[i];
+  }
+  return null;
+}
+function step(direction, keepNote) {
+  const id = nextId(direction);
+  if (id) play(id, queue, keepNote);
+}
+
+function closePlayer() {
+  clearTimeout(skipTimer);
+  player.close();
+  current = null;
+  misses = 0;
+  $("player").hidden = true;
+  document.body.classList.remove("has-player");
+  showPlaying();
+}
+
+function setIcon(button, name, label) {
+  button.querySelector("svg")?.remove();
+  button.append(icon(ICONS[name]));
+  if (label) button.setAttribute("aria-label", button.title = label);
+}
+
+function showPlaying() {
+  for (const li of $("songs").children) {
+    const mine = li.dataset.id === current, title = li.querySelector("a").textContent;
+    li.classList.toggle("current", mine);
+    setIcon(li.querySelector(".play"), mine && player.playing ? "pause" : "play", `${mine && player.playing ? "Pause" : "Play"} ${title}`);
+  }
+  setIcon($("player-toggle"), player.playing ? "pause" : "play", player.playing ? "Pause" : "Play");
+  $("player-previous").disabled = !nextId(-1);
+  $("player-next").disabled = !nextId(1);
+}
+
+for (const name of ["previous", "next", "close"]) setIcon($(`player-${name}`), name);
+$("player-previous").onclick = () => step(-1);
+$("player-next").onclick = () => step(1);
+$("player-toggle").onclick = () => player.toggle();
+$("player-close").onclick = closePlayer;
 
 /* ---------- zip ---------- */
 

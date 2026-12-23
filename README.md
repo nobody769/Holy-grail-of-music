@@ -3,6 +3,7 @@
 A shared list of the greatest songs: **<https://nobody769.github.io/Holy-grail-of-music/>**
 
 - Paste a YouTube link to a song or playlist and it fills in the song, artist and length.
+- Press the play button on a song to listen right on the page. It carries on down the list.
 - Anyone can look at the list. Only people with an account can change it.
 - The same song is recognised even when it comes from a different video. Live versions, remixes and covers count as different songs. If it guesses wrong, press **Add anyway**.
 - **Download all as zip** gives you a small downloader that gets every song as an mp3 with [yt-dlp](https://github.com/yt-dlp/yt-dlp).

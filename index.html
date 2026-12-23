@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://www.googleapis.com; img-src 'self' https://i.ytimg.com data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://www.googleapis.com; img-src 'self' https://i.ytimg.com data:; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'none'">
 <title>Holy Grail of Music</title>
 <meta name="description" content="A growing list of the greatest songs ever made.">
 <meta name="theme-color" content="#4a0f20">
@@ -52,6 +52,21 @@
   <ol id="songs"></ol>
   <p id="empty" hidden></p>
 </main>
+
+<aside id="player" aria-label="Player" hidden>
+  <div id="player-video"></div>
+  <div class="now">
+    <p id="player-title"></p>
+    <p id="player-artist"></p>
+  </div>
+  <p id="player-note" role="status" hidden></p>
+  <div class="controls">
+    <button type="button" id="player-previous" aria-label="Previous song" title="Previous song"></button>
+    <button type="button" id="player-toggle"></button>
+    <button type="button" id="player-next" aria-label="Next song" title="Next song"></button>
+    <button type="button" id="player-close" aria-label="Close player" title="Close player"></button>
+  </div>
+</aside>
 
 <dialog id="login-dialog" aria-labelledby="login-title">
   <form id="login">
