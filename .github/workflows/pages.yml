@@ -19,6 +19,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: npm test
       - run: mkdir site && cp -r index.html style.css icon.svg js fonts download_zip.py Holy-Grail-downloader.bat site/
+      # Stamp every file with the version, so browsers never mix old and new ones.
+      - run: |
+          v="${GITHUB_SHA::10}"
+          sed -i -E "s#(from \"\./[a-z]+\.js)\"#\1?v=$v\"#" site/js/*.js
+          sed -i -E "s#(href=\"style\.css|src=\"js/app\.js)\"#\1?v=$v\"#" site/index.html
+          ! grep -nE "from \"\./[a-z]+\.js\"" site/js/*.js
+          test "$(grep -c "?v=$v" site/index.html)" = 2
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
