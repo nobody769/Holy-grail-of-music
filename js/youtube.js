@@ -1,5 +1,5 @@
 // Reading links, and fetching names and lengths from the official YouTube Data API.
-import { cleanChannel, songFromVideo } from "./matching.js";
+import { cleanChannel, songFromVideo, SongIndex } from "./matching.js";
 
 const MAX_PLAYLIST = 2000;
 const HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be",
@@ -50,14 +50,17 @@ async function call(key, resource, params) {
   throw new Error(`YouTube refused the request (error ${response.status}).`);
 }
 
+/** May it be played on other websites? */
+const allowsEmbedding = (v) => v.status?.embeddable !== false && v.contentDetails?.contentRating?.ytRating !== "ytAgeRestricted";
+
 async function videos(key, ids) {
   const found = new Map();
   for (let i = 0; i < ids.length; i += 50) {
-    const data = await call(key, "videos", { part: "snippet,contentDetails", id: ids.slice(i, i + 50).join(), maxResults: 50 });
+    const data = await call(key, "videos", { part: "snippet,contentDetails,status", id: ids.slice(i, i + 50).join(), maxResults: 50 });
     for (const v of data.items || []) {
       const { title, artist } = songFromVideo(v.snippet.title, v.snippet.channelTitle);
       found.set(v.id, { id: v.id, title, artist, duration: isoSeconds(v.contentDetails?.duration),
-        uploader: cleanChannel(v.snippet.channelTitle) });
+        uploader: cleanChannel(v.snippet.channelTitle), ...(!allowsEmbedding(v) && { blocked: "status" }) });
     }
   }
   return ids.filter((id) => found.has(id)).map((id) => found.get(id));
@@ -67,6 +70,30 @@ export async function fetchVideo(key, id) {
   const [song] = await videos(key, [id]);
   if (!song) throw new Error("This video doesn't exist or is private.");
   return song;
+}
+
+/** -> Set of the ids that can't be played on this website: forbidden by the owner, age-restricted or removed. */
+export async function findBlocked(key, ids) {
+  const blocked = new Set(ids);
+  for (let i = 0; i < ids.length; i += 50) {
+    const data = await call(key, "videos", { part: "contentDetails,status", id: ids.slice(i, i + 50).join(), maxResults: 50 });
+    for (const v of data.items || []) if (allowsEmbedding(v)) blocked.delete(v.id);
+  }
+  return blocked;
+}
+
+/**
+ * Another upload of the same song that may be played here: same title, artist and version, closest in length.
+ * One search costs 1% of the free daily YouTube quota, so results are saved with the song. -> video id or null
+ */
+export async function findAlternative(key, song, skip = []) {
+  const data = await call(key, "search", { part: "snippet", type: "video", videoEmbeddable: "true", videoSyndicated: "true",
+    maxResults: 20, q: `${song.artist} ${song.title}` });
+  const ids = (data.items || []).map((i) => i.id?.videoId).filter((id) => id && id !== song.id && !skip.includes(id));
+  if (!ids.length) return null;
+  const index = new SongIndex([song]), apart = (v) => (song.duration && v.duration ? Math.abs(v.duration - song.duration) : 30);
+  const matches = (await videos(key, ids)).filter((v) => !v.blocked && index.find(v) && apart(v) <= 60);
+  return matches.sort((a, b) => apart(a) - apart(b))[0]?.id || null;
 }
 
 /** -> { songs, unavailable } */

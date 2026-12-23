@@ -55,7 +55,7 @@ label { display: block; }
 /* The list is a stack of record spines: hue = artist, shade = album, outline = single, length = song length. */
 #songs { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
 .spine { display: flex; align-items: center; gap: 1rem; height: 3.75rem; width: var(--w, 100%); min-width: min(100%, 38rem); padding-right: .5rem; background: var(--bg); color: var(--fg); border-radius: 2px; overflow: hidden; }
-.spine .play { position: relative; width: 3.75rem; height: 3.75rem; padding: 0; border-radius: 0; color: #fff; }
+.spine .play { display: grid; place-items: center; flex: none; overflow: visible; position: relative; width: 3.75rem; height: 3.75rem; padding: 0; border-radius: 0; color: #fff; }
 .spine img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #0003; }
 .spine .play svg { position: relative; width: 2.1rem; height: 2.1rem; padding: .5rem; border-radius: 50%; background: #000b; fill: currentColor; }
 .spine .play:hover svg, .current .play svg { background: var(--gold); color: var(--ink); }
@@ -66,6 +66,8 @@ label { display: block; }
 .album-head { display: flex; align-items: baseline; gap: .7rem; margin: 1.1rem 0 .3rem; }
 .album-head h3 { margin: 0; }
 .spine .album { font-weight: 400; margin-left: .9rem; }
+.badge { flex: none; align-self: center; font-size: 1rem; line-height: 1; padding: .3rem .5rem; border: 1.5px solid currentColor; border-radius: 3px; white-space: nowrap; }
+a.play svg { fill: none !important; }
 .spine .names { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: .9rem; }
 .spine a { color: inherit; text-decoration: none; font-weight: 800; font-size: 1.6rem; line-height: 1.15; letter-spacing: -.005em; }
 .spine a, .spine .artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -83,6 +85,11 @@ label { display: block; }
 #player.single { --bg: var(--wine-deep); }
 #player { position: fixed; right: 1rem; bottom: 1rem; z-index: 1; width: 22.25rem; background: var(--bg); color: var(--fg); border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 3px var(--wine), 0 .75rem 2rem #000a; }
 #player iframe { display: block; width: 100%; height: 12.5rem; border: 0; background: #000; }
+#player .poster { position: relative; width: 100%; height: 12.5rem; border-radius: 0; background: #000; color: #fff; align-content: center; gap: .6rem; font-size: 1.25rem; }
+#player .poster:hover:not(:disabled) { background: #000; }
+.poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .45; }
+#player .poster svg { position: relative; width: 3.5rem; height: 3.5rem; padding: .8rem; border-radius: 50%; background: var(--gold); color: var(--ink); }
+.poster span { position: relative; }
 #player p { margin: 0; }
 #player .now { padding: .7rem 1rem 0; }
 #player-title, #player-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -139,6 +146,10 @@ pre { background: var(--wine); padding: .8rem; white-space: pre-wrap; overflow-w
   .spine a { font-size: 1.3rem; }
   .spine .artist { font-size: 1.0625rem; line-height: 1.2; }
   .spine .length { font-size: 1.0625rem; min-width: 0; padding-right: .4rem; }
+  .spine:has(.badge) { height: auto; min-height: 4rem; }
+  .spine:has(.badge) .play { align-self: stretch; height: auto; }
+  .spine:has(.badge) .names { gap: .2rem; padding: .4rem 0 .5rem; }
+  .badge { align-self: flex-start; font-size: .875rem; padding: .12rem .35rem; border-width: 1px; }
   .spine .icons { margin-left: -.5rem; }
   .spine .icons button { width: 2.5rem; }
 }

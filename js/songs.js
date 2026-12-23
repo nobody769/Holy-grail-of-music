@@ -60,6 +60,20 @@ export function edit(me, id, { title, artist, released, album }) {
   }));
 }
 
+/**
+ * What to do with songs YouTube won't play here. changes: Map of id -> { blocked, alt, skip } or null to clear.
+ * blocked: "status" = YouTube says so, "error" = found out while playing. alt: upload to play instead, null = none found.
+ */
+export const savePlayback = (me, changes) =>
+  update(FILE, me.keys.github, "Update what can be played on the site", (list) => {
+    if (!list.some((s) => changes.has(s.id))) return null;
+    return list.map((s) => {
+      if (!changes.has(s.id)) return s;
+      const { blocked, alt, skip, ...rest } = s;
+      return { ...rest, ...changes.get(s.id) };
+    });
+  });
+
 /** details: Map of id -> { before, title, artist, album, year }. Skips songs that were changed or filled in meanwhile. */
 export const saveAlbums = (me, details) =>
   update(FILE, me.keys.github, `Add album ${details.size === 1 ? "name" : "names"}`, (list) => {

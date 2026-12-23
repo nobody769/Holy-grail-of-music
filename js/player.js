@@ -6,7 +6,7 @@ const HOST = "https://www.youtube-nocookie.com";
 const ENDED = 0, PLAYING = 1, BUFFERING = 3;
 
 export class Player {
-  /** on.state(playing), on.ended(), on.error(code) */
+  /** on.state(playing), on.time(seconds), on.ended(), on.error(code) */
   constructor(box, on) {
     this.box = box;
     this.on = on;
@@ -14,17 +14,18 @@ export class Player {
     addEventListener("message", (e) => this.#receive(e));
   }
 
-  load(videoId, title) {
+  load(videoId, title, from = 0) {
+    from = Math.floor(from);
     this.started = false;
     this.playing = false;
     if (this.frame && this.ready) {
       this.frame.title = title;
-      this.#command("loadVideoById", videoId);
+      this.#command("loadVideoById", videoId, from);
       return;
     }
     this.close();
     const frame = document.createElement("iframe");
-    frame.src = `${HOST}/embed/${videoId}?${new URLSearchParams({ autoplay: 1, enablejsapi: 1, playsinline: 1, rel: 0, origin: location.origin })}`;
+    frame.src = `${HOST}/embed/${videoId}?${new URLSearchParams({ autoplay: 1, enablejsapi: 1, playsinline: 1, rel: 0, origin: location.origin, ...(from && { start: from }) })}`;
     frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
     frame.referrerPolicy = "strict-origin-when-cross-origin"; // YouTube refuses to play without it
     frame.title = title;
@@ -66,6 +67,8 @@ export class Player {
     if (data.event === "onError") this.on.error(Number(data.info));
     if (data.event === "onStateChange") this.#state(Number(data.info));
     else if (data.info && typeof data.info.playerState === "number") this.#state(data.info.playerState);
+    // Until the new song has started, the time still belongs to the previous one.
+    if (this.started && typeof data.info?.currentTime === "number") this.on.time(data.info.currentTime);
   }
 
   #state(state) {

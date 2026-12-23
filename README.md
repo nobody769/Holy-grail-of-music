@@ -5,6 +5,8 @@ A shared list of the greatest songs: **<https://nobody769.github.io/Holy-grail-o
 - Paste a YouTube link to a song or playlist and it fills in the song, artist and length.
 - Press the play button on a song to listen right on the page. It carries on down the list.
 - **Shuffle** plays at random, but the 60% of songs you heard most recently have to wait, and the longer ago you heard a song, the better its odds. It remembers this per browser.
+- Close the browser mid-song and it's still there next time, at the same second, with the same songs coming up.
+- Some owners don't allow their videos on other websites. Then the site looks for another upload of the same song that may play here (**Other upload**). If there is none, the song is marked **Only on YouTube** and its button opens YouTube.
 - Anyone can look at the list. Only people with an account can change it.
 - The same song is recognised even when it comes from a different video. Live versions, remixes and covers count as different songs. If it guesses wrong, press **Add anyway**.
 - Every artist has one colour, every album its own shade of it, and singles are only an outline. Albums are looked up on [MusicBrainz](https://musicbrainz.org) while someone is logged in. The pencil changes a wrong one.

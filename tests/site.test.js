@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import * as accounts from "../js/accounts.js";
 import * as list from "../js/songs.js";
+import { findAlternative, findBlocked } from "../js/youtube.js";
 
 const KEY = "github_pat_" + "a".repeat(82), KEY2 = "github_pat_" + "b".repeat(82), YT = "AIza" + "x".repeat(35);
 const ADMIN = { username: "Robin", name: "Robin", password: "correct horse 1", github: KEY, youtube: YT };
@@ -12,6 +13,10 @@ const VIDEOS = {
   aaaaaaaaaaa: ["Queen - Bohemian Rhapsody (Official Video)", "Queen Official", "PT5M59S"],
   bbbbbbbbbbb: ["Bohemian Rhapsody", "Queen - Topic", "PT5M55S"],
   ccccccccccc: ["a-ha - Take On Me", "a-ha", "PT3M45S"],
+  ddddddddddd: ["Queen - Bohemian Rhapsody (Live Aid)", "Queen", "PT5M59S"],
+  eeeeeeeeeee: ["Queen - Bohemian Rhapsody (Lyrics)", "fan", "PT5M58S"],
+  fffffffffff: ["Queen - Bohemian Rhapsody", "fan 2", "PT5M59S", "blocked"],
+  hhhhhhhhhhh: ["Queen - Bohemian Rhapsody (Official Video)", "Queen", "PT5M59S", "blocked"],
 };
 const reply = (status, body) => new Response(JSON.stringify(body), { status });
 
@@ -20,13 +25,14 @@ globalThis.fetch = async (address, { method = "GET", headers = {}, body } = {}) 
   if (url.host === "raw.githubusercontent.com") return new Response(files[file].text);
   if (url.host === "www.googleapis.com") {
     if (url.searchParams.get("key") !== YT) return reply(400, { error: { message: "API key not valid." } });
+    if (file === "search") return reply(200, { items: ["ddddddddddd", "eeeeeeeeeee", "fffffffffff", "aaaaaaaaaaa"].map((videoId) => ({ id: { videoId } })) });
     if (file === "playlistItems") {
       const second = url.searchParams.get("pageToken");
       const ids = second ? ["ccccccccccc"] : ["aaaaaaaaaaa", "bbbbbbbbbbb", "ggggggggggg"];
       return reply(200, { items: ids.map((videoId) => ({ contentDetails: { videoId } })), ...(!second && { nextPageToken: "2" }) });
     }
     return reply(200, { items: url.searchParams.get("id").split(",").filter((id) => VIDEOS[id]).map((id) => ({
-      id, snippet: { title: VIDEOS[id][0], channelTitle: VIDEOS[id][1] }, contentDetails: { duration: VIDEOS[id][2] } })) });
+      id, snippet: { title: VIDEOS[id][0], channelTitle: VIDEOS[id][1] }, contentDetails: { duration: VIDEOS[id][2] }, status: { embeddable: !VIDEOS[id][3] } })) });
   }
   if (token && token !== goodKey) return reply(401, {});
   if (!token && apiReads-- <= 0) return reply(403, {});
@@ -145,4 +151,19 @@ test("two people saving at the same moment both succeed", async () => {
 test("visitors still see the list after GitHub's hourly limit", async () => {
   apiReads = 0;
   assert.deepEqual(await list.load(null), []);
+});
+
+test("songs that can't play here get another upload of the same song", async () => {
+  const me = await accounts.setup(ADMIN);
+  const { songs: [song] } = await list.add(me, "https://youtu.be/hhhhhhhhhhh");
+  assert.equal(song.blocked, "status");
+  assert.deepEqual([...await findBlocked(YT, ["aaaaaaaaaaa", "hhhhhhhhhhh", "ggggggggggg"])], ["hhhhhhhhhhh", "ggggggggggg"]);
+  // Not the live version, not another blocked one, and the closest in length.
+  assert.equal(await findAlternative(YT, song), "aaaaaaaaaaa");
+  assert.equal(await findAlternative(YT, song, ["aaaaaaaaaaa"]), "eeeeeeeeeee");
+  assert.equal(await findAlternative(YT, song, ["aaaaaaaaaaa", "eeeeeeeeeee"]), null);
+  let songs = await list.savePlayback(me, new Map([[song.id, { blocked: "status", alt: "aaaaaaaaaaa" }]]));
+  assert.equal(songs[0].alt, "aaaaaaaaaaa");
+  songs = await list.savePlayback(me, new Map([[song.id, null]]));
+  assert.ok(!("blocked" in songs[0]) && !("alt" in songs[0]) && songs[0].title === "Bohemian Rhapsody");
 });

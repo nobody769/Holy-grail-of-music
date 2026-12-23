@@ -4,7 +4,7 @@ import * as list from "./songs.js";
 import { artistKey, compact } from "./matching.js";
 import { Player } from "./player.js";
 import { pickNext } from "./shuffle.js";
-import { fetchVideo } from "./youtube.js";
+import { fetchVideo, findAlternative, findBlocked } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
 let shownIds = [], songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0, searching = 0;
@@ -89,16 +89,26 @@ function icon(path) {
   return svg;
 }
 
+/* Which upload plays: the song's own, another one when YouTube blocks that here, or null when there is none. */
+const blockedNow = new Set(); // found out while playing, for visitors who can't save it
+const playId = (song) => (blockedNow.has(playedAs(song)) ? null : playedAs(song));
+const playedAs = (song) => (song.blocked ? song.alt || null : song.id);
+const onYouTube = (id) => `https://www.youtube.com/watch?v=${id}`;
+
 /** grouped: the headings already say the artist and album. */
 function spine(song, grouped) {
   const li = el("li", { className: "spine" },
-    el("button", { type: "button", className: "play", onclick: () => (song.id === current ? player.toggle() : start(song.id)) },
+    el(playId(song) ? "button" : "a", { className: "play", ...(playId(song)
+      ? { type: "button", onclick: () => (song.id === current ? togglePlay() : start(song.id)) }
+      : { href: onYouTube(song.id), target: "_blank", rel: "noopener" }) },
       el("img", { src: `https://i.ytimg.com/vi/${song.id}/mqdefault.jpg`, alt: "", loading: "lazy" })),
     el("div", { className: "names" },
       el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener",
         textContent: song.title, title: `${song.title}, added by ${song.by}` }),
       grouped ? null : el("span", { className: "artist", textContent: song.artist },
-        song.album != null ? el("span", { className: "album", textContent: song.album || "Single" }) : null)),
+        song.album != null ? el("span", { className: "album", textContent: song.album || "Single" }) : null),
+      !playId(song) ? el("span", { className: "badge", textContent: "Only on YouTube", title: "YouTube doesn't let this one play on other websites" })
+        : song.blocked ? el("span", { className: "badge", textContent: "Other upload", title: "The original can't play here, so another upload of the same song plays instead" }) : null),
     el("span", { className: "length", textContent: clock(song.duration), title: song.duration ? "" : "Length unknown" }));
   li.dataset.id = song.id;
   paint(li, song);
@@ -177,6 +187,7 @@ function show(newSongs) {
   assignColours();
   render();
   findAlbums();
+  checkPlayback();
 }
 const loadSongs = async () => show(await list.load(me));
 
@@ -243,6 +254,7 @@ onSubmit("login", async ({ username, password }, form) => {
   setMe(result);
   showUser();
   findAlbums();
+  checkPlayback();
 });
 
 function logout() {
@@ -413,6 +425,45 @@ async function findAlbums() {
   if (next()) findAlbums(); // songs added while saving
 }
 
+/* Once a day, and for new songs, find out what YouTube won't play here and look for another upload of it. */
+let checking = false, playbackPaused = false;
+async function checkPlayback() {
+  if (checking || playbackPaused || !me) return;
+  checking = true;
+  let changes = new Map();
+  const apply = async () => {
+    if (!changes.size || !me) return;
+    const batch = changes;
+    changes = new Map();
+    show(await list.savePlayback(me, batch));
+  };
+  try {
+    let checkedAt = 0;
+    try { checkedAt = Number(localStorage.getItem("holy-grail-checked")); } catch { /* private window */ }
+    if (Date.now() - checkedAt > 86_400_000 && songs.length) {
+      const blocked = await findBlocked(me.keys.youtube, songs.flatMap((s) => (s.alt ? [s.id, s.alt] : [s.id])));
+      for (const s of songs) {
+        if (blocked.has(s.id) && !s.blocked) changes.set(s.id, { blocked: "status" });
+        else if (!blocked.has(s.id) && s.blocked === "status") changes.set(s.id, null);
+        else if (s.alt && blocked.has(s.alt)) changes.set(s.id, { blocked: s.blocked, skip: [...(s.skip || []), s.alt] });
+      }
+      await apply();
+      try { localStorage.setItem("holy-grail-checked", Date.now()); } catch { /* private window */ }
+    }
+    for (const s of songs.filter((x) => x.blocked && x.alt === undefined)) {
+      if (!me) break;
+      changes.set(s.id, { blocked: s.blocked, ...(s.skip && { skip: s.skip }), alt: await findAlternative(me.keys.youtube, s, s.skip) });
+    }
+    await apply();
+  } catch (e) {
+    playbackPaused = true; // out of quota or offline: try again on the next visit
+    console.warn(e);
+    await apply().catch(() => {});
+  }
+  checking = false;
+  if (!playbackPaused && songs.some((s) => s.blocked && s.alt === undefined)) checkPlayback();
+}
+
 const showAlbumField = () => { $("album-field").hidden = $("released").value !== "album"; };
 $("released").onchange = showAlbumField;
 
@@ -467,7 +518,7 @@ try {
 
 /* ---------- player ---------- */
 
-const ICONS = { shuffle: "M3 6h3.5l11 12H21M3 18h3.5l3-3.3M14.5 9.3l3-3.3H21M18.5 3l3 3-3 3M18.5 15l3 3-3 3", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
+const ICONS = { outside: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6", shuffle: "M3 6h3.5l11 12H21M3 18h3.5l3-3.3M14.5 9.3l3-3.3H21M18.5 3l3 3-3 3M18.5 15l3 3-3 3", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
 let current = null, misses = 0, skipTimer = null;
 let queue = [];              // in order: the list as it looked when you pressed play
 let scope = "";              // on shuffle: the search it was started with, "" = all songs
@@ -491,6 +542,67 @@ function setShuffle(on) {
   try { localStorage.setItem("holy-grail-shuffle", on ? "1" : "0"); } catch { /* private window */ }
 }
 
+/** YouTube refused to play a song here: find another upload, save it for everyone and play it. -> true when it plays */
+async function replaceUpload(song) {
+  const refused = playedAs(song);
+  blockedNow.add(refused);
+  if (!me) {
+    render();
+    return false;
+  }
+  $("player-note").textContent = "YouTube won't play this upload here. Looking for another one.";
+  $("player-note").hidden = false;
+  const skip = [...(song.skip || []), ...(refused !== song.id ? [refused] : [])];
+  try {
+    const alt = skip.length < 4 ? await findAlternative(me.keys.youtube, song, skip) : null;
+    show(await list.savePlayback(me, new Map([[song.id, { blocked: "error", ...(skip.length && { skip }), alt }]])));
+    if (!alt || current !== song.id) return false;
+    play(song.id);
+    return true;
+  } catch (e) {
+    console.warn(e);
+    render();
+    return false;
+  }
+}
+
+/* Where you are, saved every two seconds, so closing the tab or browser doesn't lose it. */
+let position = 0, rememberedAt = 0, waiting = false; // waiting: restored, but not started yet
+function remember() {
+  rememberedAt = Date.now();
+  try {
+    if (!current) localStorage.removeItem("holy-grail-now");
+    else {
+      const from = Math.max(0, at - 100);
+      localStorage.setItem("holy-grail-now", JSON.stringify({ current, position, queue, scope, upcoming, trail: trail.slice(from, at + 100), at: at - from }));
+    }
+  } catch { /* private window */ }
+}
+addEventListener("pagehide", () => { if (current) remember(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && current) remember(); });
+
+/** Puts the last song back in the player. Browsers don't allow sound before a click, so it waits for one. */
+function restore() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem("holy-grail-now")); } catch { return; }
+  if (current || !saved || !inList(saved.current)) return;
+  ({ current, queue = [], scope = "", upcoming = null, trail = [saved.current], at = 0 } = saved);
+  position = Number(saved.position) || 0;
+  waiting = true;
+  const poster = el("button", { type: "button", className: "poster", onclick: togglePlay },
+    el("img", { src: `https://i.ytimg.com/vi/${current}/mqdefault.jpg`, alt: "" }), icon(ICONS.play),
+    el("span", { textContent: position >= 1 ? `Continue at ${clock(Math.floor(position))}` : "Play" }));
+  $("player-video").replaceChildren(poster);
+  $("player").hidden = false;
+  document.body.classList.add("has-player");
+  showPlaying();
+}
+
+function togglePlay() {
+  if (waiting) play(current, false, position);
+  else player.toggle();
+}
+
 const player = new Player($("player-video"), {
   state(playing) {
     if (playing) {
@@ -499,33 +611,46 @@ const player = new Player($("player-video"), {
       heard.add(current);
     }
     showPlaying();
+    remember();
+  },
+  time(seconds) {
+    position = seconds;
+    if (Date.now() - rememberedAt > 2000) remember();
   },
   ended: () => step(1),
-  error(code) {
+  async error(code) {
     const song = songs.find((s) => s.id === current);
+    if (song && [100, 101, 150].includes(code)) {
+      if (await replaceUpload(song)) return;
+      if (current !== song.id) return;
+    }
     const why = code === 101 || code === 150 ? "The owner only allows this one on YouTube." : code === 100 ? "This video was removed or is private." : "YouTube can't play this one here.";
     misses++;
     heard.add(current); // so shuffle doesn't try it again right away
     const goOn = misses < 5 && nextId(1);
     $("player-note").replaceChildren(why + (goOn ? " Playing the next song. " : " "),
-      ...(song ? [el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener", textContent: "Open on YouTube" })] : []));
+      ...(song ? [el("a", { href: onYouTube(song.id), target: "_blank", rel: "noopener", textContent: "Open on YouTube" })] : []));
     $("player-note").hidden = false;
     clearTimeout(skipTimer);
     if (goOn) skipTimer = setTimeout(() => step(1, true), 4000);
   },
 });
 
-function play(id, keepNote = false) {
+function play(id, keepNote = false, from = 0) {
   const song = songs.find((s) => s.id === id);
-  if (!song) return;
+  if (!song || !playId(song)) return;
   clearTimeout(skipTimer);
+  if (current && id !== current) heard.add(current); // skipping past a song counts too
+  if (id !== current) upcoming = null;
   current = id;
-  upcoming = null;
+  position = from;
+  waiting = false;
   if (!keepNote) $("player-note").hidden = true;
   $("player").hidden = false;
   document.body.classList.add("has-player");
-  player.load(id, `${song.title} by ${song.artist}`);
+  player.load(playId(song), `${song.title} by ${song.artist}`, from);
   showPlaying();
+  remember();
 }
 
 /**
@@ -540,7 +665,7 @@ function start(id, within = "") {
   play(id);
 }
 
-const inList = (id) => songs.some((s) => s.id === id);
+const inList = (id) => songs.some((s) => s.id === id && playId(s));
 
 function nextId(direction) {
   if (!shuffling) {
@@ -555,7 +680,7 @@ function nextId(direction) {
   if (direction < 0) return null;
   if (!inList(upcoming)) {
     const past = heard.ids.at(-1) === current ? heard.ids : [...heard.ids, current];
-    upcoming = pickNext(searched(scope), past)?.id || null;
+    upcoming = pickNext(searched(scope).filter(playId), past)?.id || null;
   }
   return upcoming;
 }
@@ -576,7 +701,10 @@ function step(direction, keepNote) {
 function closePlayer() {
   clearTimeout(skipTimer);
   player.close();
+  $("player-video").replaceChildren();
   current = null;
+  waiting = false;
+  remember();
   trail = [];
   at = -1;
   misses = 0;
@@ -599,7 +727,11 @@ function showPlaying() {
     $("player-artist").textContent = song.artist;
   }
   for (const li of $("songs").querySelectorAll(".spine")) {
-    const mine = li.dataset.id === current, title = li.querySelector("a").textContent;
+    const mine = li.dataset.id === current, title = li.querySelector(".names a").textContent;
+    if (li.querySelector("a.play")) {
+      setIcon(li.querySelector(".play"), "outside", `Open ${title} on YouTube`);
+      continue;
+    }
     li.classList.toggle("current", mine);
     setIcon(li.querySelector(".play"), mine && player.playing ? "pause" : "play", `${mine && player.playing ? "Pause" : "Play"} ${title}`);
   }
@@ -615,16 +747,17 @@ function showPlaying() {
 for (const name of ["shuffle", "previous", "next", "close"]) setIcon($(`player-${name}`), name);
 $("player-previous").onclick = () => step(-1);
 $("player-next").onclick = () => step(1);
-$("player-toggle").onclick = () => player.toggle();
+$("player-toggle").onclick = togglePlay;
 $("player-close").onclick = closePlayer;
 $("player-shuffle").onclick = () => {
   setShuffle(!shuffling);
   showPlaying();
+  remember();
 };
 $("shuffle").prepend(icon(ICONS.shuffle));
 $("shuffle").onclick = () => {
   setShuffle(true);
-  const first = pickNext(searched($("search").value), current ? [...heard.ids, current] : heard.ids);
+  const first = pickNext(searched($("search").value).filter(playId), current ? [...heard.ids, current] : heard.ids);
   if (first) start(first.id, $("search").value);
 };
 
@@ -657,6 +790,7 @@ showUser();
 $("empty").hidden = true;
 try {
   await loadSongs();
+  restore();
 } catch (e) {
   $("empty").hidden = false;
   $("empty").textContent = e.message;
