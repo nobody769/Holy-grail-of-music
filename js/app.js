@@ -1,10 +1,12 @@
 import * as accounts from "./accounts.js";
+import { Busy, lookUp } from "./albums.js";
 import * as list from "./songs.js";
+import { artistKey, compact } from "./matching.js";
 import { Player } from "./player.js";
 import { fetchVideo } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
-let shownIds = [], songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0;
+let shownIds = [], songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0, searching = 0;
 
 /* The login is remembered in this browser until you log out. */
 const memory = {
@@ -35,10 +37,46 @@ function total(s) {
   return h ? `${h} h ${m} min` : `${m} min`;
 }
 
-function colour(artist) {
-  let h = 2166136261;
-  for (const c of artist.toLowerCase()) h = Math.imul(h ^ c.codePointAt(0), 16777619);
-  return "c" + ((h ^ (h >>> 13)) >>> 0) % 10;
+/* Colours: one hue per artist, one shade of it per album, and only an outline for singles. */
+const HUES = Array.from({ length: 16 }, (_, i) => 35 + i * 19.5); // skips the reds of the page itself
+let colours = new Map(); // song id -> { bg, fg, line }
+
+function assignColours() {
+  const hues = new Map(), albums = new Map();
+  let free = [...HUES];
+  const gap = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  for (const s of [...songs].reverse()) { // oldest first, so adding songs doesn't recolour the rest
+    const key = artistKey(s.artist);
+    if (!hues.has(key)) {
+      if (!free.length) free = [...HUES];
+      // The free hue that is furthest from the ones in use.
+      const used = [...hues.values()], room = (hue) => Math.min(...used.map((u) => gap(u, hue)));
+      const hue = used.length ? free.reduce((a, b) => (room(b) > room(a) ? b : a)) : HUES[8];
+      free.splice(free.indexOf(hue), 1);
+      hues.set(key, hue);
+      albums.set(key, new Map());
+    }
+    if (s.album) albums.get(key).set(compact(s.album), s.year || 9999);
+  }
+  colours = new Map(songs.map((s) => {
+    const key = artistKey(s.artist), hue = hues.get(key);
+    const line = `oklch(.8 .11 ${hue})`;
+    if (s.album === "") return [s.id, { bg: "transparent", fg: line, line }];
+    const order = [...albums.get(key)].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+    const i = s.album ? order.indexOf(compact(s.album)) : 0, n = s.album ? order.length : 1;
+    // Neighbouring albums alternate between a dark and a light half, so they never look alike.
+    const dark = i % 2 === 0, half = Math.max(1, Math.ceil(n / 2) - 1), t = n > 2 ? Math.floor(i / 2) / half : .6;
+    const light = dark ? .34 + .19 * t : .68 + .19 * t;
+    return [s.id, { bg: `oklch(${light.toFixed(3)} ${dark ? .085 : .105} ${hue})`, fg: dark ? `oklch(.97 .02 ${hue})` : `oklch(.2 .05 ${hue})`, line }];
+  }));
+}
+
+function paint(node, song) {
+  const c = colours.get(song.id);
+  node.style.setProperty("--bg", c.bg);
+  node.style.setProperty("--fg", c.fg);
+  node.style.setProperty("--line", c.line);
+  node.classList.toggle("single", song.album === "");
 }
 
 function icon(path) {
@@ -50,16 +88,19 @@ function icon(path) {
   return svg;
 }
 
-function spine(song) {
-  const li = el("li", { className: `spine ${colour(song.artist)}` },
+/** grouped: the headings already say the artist and album. */
+function spine(song, grouped) {
+  const li = el("li", { className: "spine" },
     el("button", { type: "button", className: "play", onclick: () => (song.id === current ? player.toggle() : play(song.id, shownIds)) },
       el("img", { src: `https://i.ytimg.com/vi/${song.id}/mqdefault.jpg`, alt: "", loading: "lazy" })),
     el("div", { className: "names" },
       el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener",
         textContent: song.title, title: `${song.title}, added by ${song.by}` }),
-      el("span", { className: "artist", textContent: song.artist })),
+      grouped ? null : el("span", { className: "artist", textContent: song.artist },
+        song.album != null ? el("span", { className: "album", textContent: song.album || "Single" }) : null)),
     el("span", { className: "length", textContent: clock(song.duration), title: song.duration ? "" : "Length unknown" }));
   li.dataset.id = song.id;
+  paint(li, song);
   // 2 minutes or less = shortest spine, 7 minutes or more = full width.
   const share = Math.min(1, Math.max(0, ((song.duration || 0) - 120) / 300));
   li.style.setProperty("--w", `${64 + 36 * share}%`);
@@ -76,21 +117,49 @@ function spine(song) {
 
 const plain = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
+const albumYear = (song) => songs.find((s) => s.year && s.album && compact(s.album) === compact(song.album) && artistKey(s.artist) === artistKey(song.artist))?.year || 9999;
+
+function withHeadings(shown) {
+  const rows = [];
+  let artist = null, album;
+  for (const song of shown) {
+    if (artistKey(song.artist) !== artist) {
+      artist = artistKey(song.artist);
+      album = undefined;
+      rows.push(el("li", { className: "artist-head" }, el("h2", { textContent: song.artist })));
+    }
+    const key = song.album ? "album " + compact(song.album) : song.album === "" ? "single" : "unknown";
+    if (key !== album) {
+      album = key;
+      const year = song.album ? albumYear(song) : 9999;
+      const name = song.album || (key === "single" ? "Singles" : me ? "Album not known, add it with the pencil" : "Album not known");
+      rows.push(el("li", { className: "album-head" }, el("h3", { textContent: name }), year < 9999 ? el("span", { textContent: year }) : null));
+    }
+    rows.push(spine(song, true));
+  }
+  return rows;
+}
+
 function render() {
   const query = plain($("search").value.trim()), sort = $("sort").value;
   const shown = songs.filter((s) => query.split(/\s+/).every((w) => plain(`${s.title} ${s.artist}`).includes(w)));
   const by = (key) => (a, b) => a[key].localeCompare(b[key], undefined, { sensitivity: "base", numeric: true });
   if (sort === "title") shown.sort(by("title"));
-  if (sort === "artist") shown.sort((a, b) => by("artist")(a, b) || by("title")(a, b));
   if (sort === "length") shown.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+  if (sort === "artist") {
+    // Artists by name; under each, albums by year, then singles, then songs without a known album.
+    const place = (s) => (s.album ? 0 : s.album === "" ? 1 : 2);
+    shown.sort((a, b) => artistKey(a.artist).localeCompare(artistKey(b.artist)) || place(a) - place(b) ||
+      (place(a) === 0 ? albumYear(a) - albumYear(b) || compact(a.album).localeCompare(compact(b.album)) : 0) || by("title")(a, b));
+  }
   shownIds = shown.map((s) => s.id);
-  $("songs").replaceChildren(...shown.map(spine));
+  $("songs").replaceChildren(...(sort === "artist" ? withHeadings(shown) : shown.map((s) => spine(s, false))));
   showPlaying();
   fresh.clear();
 
   const seconds = songs.reduce((n, s) => n + (s.duration || 0), 0);
   $("totals").textContent = songs.length
-    ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}, ${total(seconds)} of music` : "";
+    ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}, ${total(seconds)} of music${searching ? `. Finding albums, ${searching} to go` : ""}` : "";
   $("filters").hidden = !songs.length;
   $("zip").disabled = !songs.length;
   $("empty").hidden = shown.length > 0;
@@ -102,7 +171,9 @@ function render() {
 function show(newSongs) {
   songs = newSongs;
   loadedAt = Date.now();
+  assignColours();
   render();
+  findAlbums();
 }
 const loadSongs = async () => show(await list.load(me));
 
@@ -168,6 +239,7 @@ onSubmit("login", async ({ username, password }, form) => {
   }
   setMe(result);
   showUser();
+  findAlbums();
 });
 
 function logout() {
@@ -302,16 +374,60 @@ onSubmit("add", async ({ url }, form) => {
   }
 });
 
+/* Songs without album details are looked up in the background, for whoever is logged in. */
+let albumsPaused = false;
+async function findAlbums() {
+  if (searching || albumsPaused || !me) return;
+  const seen = new Set(), next = () => songs.find((s) => s.album === undefined && !seen.has(s.id));
+  let found = new Map();
+  const save = async () => {
+    if (!found.size) return;
+    const batch = found;
+    found = new Map();
+    show(await list.saveAlbums(me, batch));
+  };
+  try {
+    for (let song = next(); song && me; song = next()) {
+      seen.add(song.id);
+      searching = songs.filter((s) => s.album === undefined && !seen.has(s.id)).length + 1;
+      $("totals").textContent = $("totals").textContent.replace(/\. Finding.*|$/, `. Finding albums, ${searching} to go`);
+      const artists = [...new Set(songs.map((s) => s.artist))];
+      found.set(song.id, { before: { title: song.title, artist: song.artist }, ...await lookUp(song, artists) });
+      if (found.size >= 15) await save();
+    }
+  } catch (e) {
+    albumsPaused = true; // try again on the next visit
+    if (!(e instanceof Busy)) console.warn(e);
+  }
+  try {
+    if (me) await save();
+  } catch (e) {
+    albumsPaused = true;
+    console.warn(e);
+  }
+  searching = 0;
+  render();
+  if (next()) findAlbums(); // songs added while saving
+}
+
+const showAlbumField = () => { $("album-field").hidden = $("released").value !== "album"; };
+$("released").onchange = showAlbumField;
+
 let editing = null;
 function openEdit(song) {
   editing = song;
   const form = $("edit");
   form.elements.title.value = song.title;
   form.elements.artist.value = song.artist;
+  form.elements.album.value = song.album || "";
+  form.elements.released.value = song.album ? "album" : song.album === "" ? "single" : "find";
+  $("album-names").replaceChildren(...[...new Set(songs.map((s) => s.album).filter(Boolean))].sort().map((value) => el("option", { value })));
+  showAlbumField();
   form.querySelector(".error").textContent = "";
   $("edit-dialog").showModal();
 }
 onSubmit("edit", async (data) => {
+  albumsPaused = false;
   show(await list.edit(me, editing.id, data));
   $("edit-dialog").close();
 });
@@ -362,9 +478,6 @@ function play(id, ids = queue, keepNote = false) {
   clearTimeout(skipTimer);
   current = id;
   queue = ids;
-  $("player").className = colour(song.artist);
-  $("player-title").textContent = song.title;
-  $("player-artist").textContent = song.artist;
   if (!keepNote) $("player-note").hidden = true;
   $("player").hidden = false;
   document.body.classList.add("has-player");
@@ -401,7 +514,13 @@ function setIcon(button, name, label) {
 }
 
 function showPlaying() {
-  for (const li of $("songs").children) {
+  const song = songs.find((s) => s.id === current);
+  if (song) {
+    paint($("player"), song);
+    $("player-title").textContent = song.title;
+    $("player-artist").textContent = song.artist;
+  }
+  for (const li of $("songs").querySelectorAll(".spine")) {
     const mine = li.dataset.id === current, title = li.querySelector("a").textContent;
     li.classList.toggle("current", mine);
     setIcon(li.querySelector(".play"), mine && player.playing ? "pause" : "play", `${mine && player.playing ? "Pause" : "Play"} ${title}`);

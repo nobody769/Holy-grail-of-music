@@ -6,6 +6,7 @@ A shared list of the greatest songs: **<https://nobody769.github.io/Holy-grail-o
 - Press the play button on a song to listen right on the page. It carries on down the list.
 - Anyone can look at the list. Only people with an account can change it.
 - The same song is recognised even when it comes from a different video. Live versions, remixes and covers count as different songs. If it guesses wrong, press **Add anyway**.
+- Every artist has one colour, every album its own shade of it, and singles are only an outline. Albums are looked up on [MusicBrainz](https://musicbrainz.org) while someone is logged in. The pencil changes a wrong one.
 - **Download all as zip** gives you a small downloader that gets every song as an mp3 with [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
 ## First login

@@ -1,6 +1,6 @@
 // The list itself.
 import { read, update } from "./github.js";
-import { SongIndex } from "./matching.js";
+import { SongIndex, tidyNames } from "./matching.js";
 import { fetchPlaylist, fetchVideo, parseLink } from "./youtube.js";
 
 const FILE = "songs.json";
@@ -29,7 +29,7 @@ export async function add(me, url, { take, force } = {}) {
     added = [];
     duplicates = [];
     const index = new SongIndex(list);
-    for (const song of found) {
+    for (const { uploader, ...song } of tidyNames(found, list)) {
       const twin = index.find(song), sameVideo = index.videos.has(song.id);
       if (twin && (sameVideo || !force)) {
         duplicates.push({ song, sameVideo, twin });
@@ -43,12 +43,35 @@ export async function add(me, url, { take, force } = {}) {
   return { songs, added, duplicates, unavailable, playlist: !!playlist };
 }
 
-export function edit(me, id, { title, artist }) {
+/** released: "album", "single", or "find" to have it looked up again. */
+export function edit(me, id, { title, artist, released, album }) {
   title = title.trim();
   artist = artist.trim();
   if (!title || !artist) throw new Error("Fill in both the song and the artist.");
-  return update(FILE, me.keys.github, `Edit ${title}`, (list) => list.map((s) => (s.id === id ? { ...s, title, artist } : s)));
+  album = album.trim();
+  if (released === "album" && !album) throw new Error("Fill in the album.");
+  return update(FILE, me.keys.github, `Edit ${title}`, (list) => list.map((s) => {
+    if (s.id !== id) return s;
+    const { album: oldAlbum, year, ...rest } = s, changed = { ...rest, title, artist };
+    if (released === "find") return changed;
+    const name = released === "album" ? album : "";
+    const sameYear = name === oldAlbum ? year : name && list.find((x) => x.album === name && x.artist === artist)?.year;
+    return { ...changed, album: name, ...(sameYear && { year: sameYear }) };
+  }));
 }
+
+/** details: Map of id -> { before, title, artist, album, year }. Skips songs that were changed or filled in meanwhile. */
+export const saveAlbums = (me, details) =>
+  update(FILE, me.keys.github, `Add album ${details.size === 1 ? "name" : "names"}`, (list) => {
+    let changed = false;
+    const next = list.map((s) => {
+      const d = details.get(s.id);
+      if (!d || s.album !== undefined || s.title !== d.before.title || s.artist !== d.before.artist) return s;
+      changed = true;
+      return { ...s, title: d.title, artist: d.artist, album: d.album, ...(d.year && { year: d.year }) };
+    });
+    return changed ? next : null;
+  });
 
 export const remove = (me, song) =>
   update(FILE, me.keys.github, `Remove ${song.title}`, (list) => (list.some((s) => s.id === song.id) ? list.filter((s) => s.id !== song.id) : null));

@@ -1,5 +1,5 @@
 // Reading links, and fetching names and lengths from the official YouTube Data API.
-import { songFromVideo } from "./matching.js";
+import { cleanChannel, songFromVideo } from "./matching.js";
 
 const MAX_PLAYLIST = 2000;
 const HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be",
@@ -56,7 +56,8 @@ async function videos(key, ids) {
     const data = await call(key, "videos", { part: "snippet,contentDetails", id: ids.slice(i, i + 50).join(), maxResults: 50 });
     for (const v of data.items || []) {
       const { title, artist } = songFromVideo(v.snippet.title, v.snippet.channelTitle);
-      found.set(v.id, { id: v.id, title, artist, duration: isoSeconds(v.contentDetails?.duration) });
+      found.set(v.id, { id: v.id, title, artist, duration: isoSeconds(v.contentDetails?.duration),
+        uploader: cleanChannel(v.snippet.channelTitle) });
     }
   }
   return ids.filter((id) => found.has(id)).map((id) => found.get(id));

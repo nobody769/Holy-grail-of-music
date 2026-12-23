@@ -122,7 +122,14 @@ test("songs: add, duplicates, playlists, edit, remove", async () => {
   r = await list.add(me, "bbbbbbbbbbb", { force: true });
   assert.equal(r.songs.length, 3);
 
-  let songs = await list.edit(me, "ccccccccccc", { title: "Öö", artist: "a-ha" });
+  let songs = await list.edit(me, "ccccccccccc", { title: "Öö", artist: "a-ha", released: "album", album: "Hunting High and Low" });
+  assert.equal(songs.find((s) => s.id === "ccccccccccc").album, "Hunting High and Low");
+  assert.ok(!files["songs.json"].text.includes("uploader"));
+  const before = { title: "Bohemian Rhapsody", artist: "Queen" };
+  songs = await list.saveAlbums(me, new Map([["aaaaaaaaaaa", { before, ...before, album: "A Night at the Opera", year: 1975 }], ["ccccccccccc", { before, ...before, album: "wrong" }]]));
+  assert.deepEqual(songs.map((s) => s.album).sort(), ["A Night at the Opera", "Hunting High and Low", undefined]);
+  songs = await list.edit(me, "aaaaaaaaaaa", { ...before, released: "single", album: "" });
+  assert.deepEqual([songs.find((s) => s.id === "aaaaaaaaaaa").album, songs.find((s) => s.id === "aaaaaaaaaaa").year], ["", undefined]);
   assert.deepEqual(await list.load(null), songs);
   songs = await list.remove(me, songs[0]);
   assert.equal(songs.length, 2);

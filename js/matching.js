@@ -37,7 +37,7 @@ export function cleanTitle(title) {
     if (shorter === out || !shorter.trim()) break;
     out = shorter;
   }
-  return squash(out).replace(/^[\s\-–—|"“”]+|[\s\-–—|"“”]+$/gu, "") || (title || "").trim();
+  return squash(out).replace(/^[\s\-–—|"“”♩♪♫♬★☆•]+|[\s\-–—|"“”♩♪♫♬★☆•+]+$/gu, "") || (title || "").trim();
 }
 
 export function cleanChannel(channel) {
@@ -55,6 +55,11 @@ export function songFromVideo(rawTitle, channel) {
     const trim = (s) => s.replace(/^[\s"“”']+|[\s"“”']+$/gu, "");
     let left = trim(title.slice(0, dash.index)), right = trim(title.slice(dash.index + dash[0].length));
     if (left && right) {
+      // "Song - Queen Cover": played by the uploader
+      const cover = /^([^()[\]]+?)\s+cover\b\s*(.*)$/iu.exec(right);
+      if (cover && compact(left) !== compact(uploader)) {
+        return { title: squash(`${left} (${cover[1]} Cover) ${cover[2]}`), artist: uploader };
+      }
       // "Song - Live": the dash is not artist/title
       if (VERSION.test(right) && !DASH.test(right) && !compact(right.replace(VERSIONS, ""))) return { title, artist: uploader };
       // "Song - Artist"
@@ -65,13 +70,55 @@ export function songFromVideo(rawTitle, channel) {
   return { title, artist: uploader || "Unknown artist" };
 }
 
+const tidyArtist = (artist) => artist.replace(/^[([]\d+[)\]]\s*/u, "").replace(/^[\s♩♪♫♬★☆•]+|[\s♩♪♫♬★☆•]+$/gu, "") || artist;
+
+/**
+ * Uses the artists we already have to straighten out names: "PINK FLOYD", "♫ Pink Floyd" and "(6)THE WALL: Pink Floyd"
+ * all become "Pink Floyd", and "Money" by "Pink Floyd" that came in the wrong way round is turned.
+ * `uploader` on a song is the cleaned channel name.
+ */
+export function tidyNames(songs, list = []) {
+  const spellings = new Map();
+  for (const s of [...list, ...songs]) {
+    const name = tidyArtist(s.artist), key = artistKey(name);
+    if (!spellings.has(key)) spellings.set(key, new Map());
+    spellings.get(key).set(name, (spellings.get(key).get(name) || 0) + 1);
+  }
+  const uses = (name) => [...(spellings.get(artistKey(name))?.values() || [])].reduce((a, b) => a + b, 0);
+  const known = (name) => uses(name) >= 2;
+  const shouting = (name) => name === name.toUpperCase() || name === name.toLowerCase();
+  const spell = (name) => [...(spellings.get(artistKey(name)) || new Map([[name, 1]]))]
+    .sort((a, b) => shouting(a[0]) - shouting(b[0]) || b[1] - a[1])[0][0];
+
+  return songs.map((song) => {
+    let { title } = song, artist = tidyArtist(song.artist);
+    const colon = artist.lastIndexOf(":");
+    if (colon > 0 && known(artist.slice(colon + 1))) artist = artist.slice(colon + 1).trim();
+    const trusted = song.uploader && artistKey(song.uploader) === artistKey(artist);
+    if (!trusted && !known(artist) && known(title)) [title, artist] = [artist, title];
+    return { ...song, title, artist: known(artist) ? spell(artist) : artist };
+  });
+}
+
 /* ---------- same-song detection ---------- */
 
 function words(text) {
   const plain = (text || "").toLowerCase().normalize("NFKD").replace(/\p{M}|['’`´]/gu, "").replaceAll("&", " and ");
   return (plain.match(/[\p{L}\p{N}]+/gu) || []).map((w) => ROMAN[w] || w);
 }
-const compact = (text) => words(text).join("");
+export const compact = (text) => words(text).join("");
+
+/** Same for "The Beatles" and "beatles". */
+export function artistKey(artist) {
+  const w = words(artist);
+  return (w.length > 1 && w[0] === "the" ? w.slice(1) : w).join("");
+}
+
+/** The bare song name: no "(Live)", "(feat. X)" or "[Remastered]". Brackets that belong to the name stay. */
+export function baseTitle(title) {
+  const plain = cleanTitle(title).replace(FEATS, "").replace(BRACKETS, (whole, text) => (VERSION.test(text) || /\b(edition|version|edit)\b/i.test(text) ? "" : whole));
+  return squash(plain) || title;
+}
 
 function artistKeys(artist, title) {
   const text = [artist || "", ...[...(title || "").matchAll(FEATS)].map((m) => m[1])].join(" , ");
@@ -85,7 +132,7 @@ function artistKeys(artist, title) {
 }
 
 /** "" for the normal recording, else a label such as "live" or "skrillexremix". */
-function versionOf(title) {
+export function versionOf(title) {
   const chunks = [...title.matchAll(BRACKETS)].map((m) => m[1]);
   chunks.push(...title.replace(BRACKETS, "").split(DASH).slice(1));
   const loose = LOOSE_VERSION.exec(title);

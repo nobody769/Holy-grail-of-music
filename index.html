@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://www.googleapis.com; img-src 'self' https://i.ytimg.com data:; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://www.googleapis.com https://musicbrainz.org; img-src 'self' https://i.ytimg.com data:; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'none'">
 <title>Holy Grail of Music</title>
 <meta name="description" content="A growing list of the greatest songs ever made.">
 <meta name="theme-color" content="#4a0f20">
@@ -41,9 +41,9 @@
     <input id="search" type="search" placeholder="Search songs and artists" aria-label="Search songs and artists">
     <label>Sort by
       <select id="sort">
+        <option value="artist">Artist and album</option>
         <option value="new">Newest</option>
         <option value="title">Song</option>
-        <option value="artist">Artist</option>
         <option value="length">Length</option>
       </select>
     </label>
@@ -143,6 +143,15 @@
     <h2 id="edit-title">Edit song</h2>
     <label>Song <input name="title" required maxlength="300" autocomplete="off"></label>
     <label>Artist <input name="artist" required maxlength="200" autocomplete="off"></label>
+    <label>Released
+      <select name="released" id="released">
+        <option value="album">On an album</option>
+        <option value="single">As a single</option>
+        <option value="find">Look it up for me</option>
+      </select>
+    </label>
+    <label id="album-field">Album <input name="album" maxlength="200" autocomplete="off" list="album-names"></label>
+    <datalist id="album-names"></datalist>
     <p class="error" role="alert"></p>
     <div class="buttons"><button class="gold">Save changes</button><button type="button" class="plain" data-close>Cancel</button></div>
   </form>
