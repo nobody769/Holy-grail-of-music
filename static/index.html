@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holy Grail of Music</title>
+<meta name="description" content="A growing list of the greatest songs ever made.">
+<meta name="theme-color" content="#4a0f20">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <nav>
+    <button id="open-login" class="quiet" hidden>Log in</button>
+    <span id="who" hidden></span>
+    <button id="open-settings" class="quiet" hidden>Settings</button>
+    <button id="logout" class="quiet" hidden>Log out</button>
+  </nav>
+  <h1>Holy Grail of Music</h1>
+  <p id="totals"></p>
+</header>
+
+<main>
+  <section id="tools" hidden>
+    <form id="add">
+      <label for="url">YouTube link to a song or playlist</label>
+      <div class="join">
+        <input id="url" name="url" required autocomplete="off" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
+        <button class="gold" id="add-button">Add</button>
+      </div>
+    </form>
+    <button id="zip" class="quiet">Download all as zip</button>
+  </section>
+
+  <section id="report" role="status" hidden></section>
+
+  <div id="filters" hidden>
+    <input id="search" type="search" placeholder="Search songs and artists" aria-label="Search songs and artists">
+    <label>Sort by
+      <select id="sort">
+        <option value="new">Newest</option>
+        <option value="title">Song</option>
+        <option value="artist">Artist</option>
+        <option value="length">Length</option>
+      </select>
+    </label>
+  </div>
+
+  <ol id="songs"></ol>
+  <p id="empty" hidden></p>
+</main>
+
+<dialog id="login-dialog" aria-labelledby="login-title">
+  <form id="login">
+    <h2 id="login-title">Log in</h2>
+    <label>Username <input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button class="gold">Log in</button><button type="button" class="plain" data-close>Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="setup-dialog" aria-labelledby="setup-title">
+  <form id="setup">
+    <h2 id="setup-title">Make this account yours</h2>
+    <p>Everyone knows admin / admin, so it only works once. Choose your own details to continue.</p>
+    <label>Your name <input name="name" required maxlength="60" autocomplete="name"></label>
+    <label>New username <input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <label>New password, at least 8 characters <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+    <label>New password again <input name="again" type="password" required autocomplete="new-password"></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button class="gold">Save and continue</button><button type="button" class="plain" id="setup-logout">Log out</button></div>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <h2 id="settings-title">Settings</h2>
+  <section>
+    <h3>Accounts</h3>
+    <p>Everyone here can add, edit and remove songs, and manage accounts.</p>
+    <ul id="users"></ul>
+    <form id="new-user">
+      <h3>Add an account</h3>
+      <div class="pair">
+        <label>Name <input name="name" required maxlength="60" autocomplete="off"></label>
+        <label>Username <input name="username" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      </div>
+      <label>Password, at least 8 characters <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <p class="error" role="alert"></p>
+      <button class="gold">Add account</button>
+    </form>
+  </section>
+  <form id="my-account">
+    <h3>Your account</h3>
+    <div class="pair">
+      <label>Name <input name="name" required maxlength="60" autocomplete="name"></label>
+      <label>Username <input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    </div>
+    <label>New password, leave empty to keep the old one <input name="password" type="password" minlength="8" autocomplete="new-password"></label>
+    <label>Current password <input name="current_password" type="password" required autocomplete="current-password"></label>
+    <p class="error" role="alert"></p>
+    <button class="gold">Save changes</button>
+  </form>
+  <div class="buttons"><button type="button" class="plain" data-close>Close</button></div>
+</dialog>
+
+<dialog id="edit-dialog" aria-labelledby="edit-title">
+  <form id="edit">
+    <h2 id="edit-title">Edit song</h2>
+    <label>Song <input name="title" required maxlength="300" autocomplete="off"></label>
+    <label>Artist <input name="artist" required maxlength="200" autocomplete="off"></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons"><button class="gold">Save changes</button><button type="button" class="plain" data-close>Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="ask-dialog" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <p id="ask-text"></p>
+  <div class="buttons" id="ask-buttons"></div>
+</dialog>
+
+<dialog id="zip-dialog" aria-labelledby="zip-title">
+  <h2 id="zip-title">Download all songs</h2>
+  <p id="zip-text"></p>
+  <progress id="zip-bar" aria-label="Songs downloaded"></progress>
+  <pre id="zip-command" hidden></pre>
+  <ul id="zip-failed"></ul>
+  <div class="buttons">
+    <a id="zip-save" class="gold" href="/api/zip/file" download hidden>Save zip</a>
+    <button id="zip-again" class="gold" hidden>Build it again</button>
+    <button id="zip-cancel" class="plain">Cancel download</button>
+    <button type="button" class="plain" data-close>Close</button>
+  </div>
+</dialog>
+</body>
+</html>
