@@ -39,6 +39,7 @@
 
   <div id="filters" hidden>
     <input id="search" type="search" placeholder="Search songs and artists" aria-label="Search songs and artists">
+    <button type="button" id="shuffle" class="gold">Shuffle</button>
     <label>Sort by
       <select id="sort">
         <option value="artist">Artist and album</option>
@@ -59,8 +60,10 @@
     <p id="player-title"></p>
     <p id="player-artist"></p>
   </div>
+  <p id="player-upcoming"></p>
   <p id="player-note" role="status" hidden></p>
   <div class="controls">
+    <button type="button" id="player-shuffle" aria-label="Shuffle" title="Shuffle"></button>
     <button type="button" id="player-previous" aria-label="Previous song" title="Previous song"></button>
     <button type="button" id="player-toggle"></button>
     <button type="button" id="player-next" aria-label="Next song" title="Next song"></button>

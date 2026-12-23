@@ -3,6 +3,7 @@ import { Busy, lookUp } from "./albums.js";
 import * as list from "./songs.js";
 import { artistKey, compact } from "./matching.js";
 import { Player } from "./player.js";
+import { pickNext } from "./shuffle.js";
 import { fetchVideo } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
@@ -91,7 +92,7 @@ function icon(path) {
 /** grouped: the headings already say the artist and album. */
 function spine(song, grouped) {
   const li = el("li", { className: "spine" },
-    el("button", { type: "button", className: "play", onclick: () => (song.id === current ? player.toggle() : play(song.id, shownIds)) },
+    el("button", { type: "button", className: "play", onclick: () => (song.id === current ? player.toggle() : start(song.id)) },
       el("img", { src: `https://i.ytimg.com/vi/${song.id}/mqdefault.jpg`, alt: "", loading: "lazy" })),
     el("div", { className: "names" },
       el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener",
@@ -140,9 +141,10 @@ function withHeadings(shown) {
   return rows;
 }
 
+const searched = (query) => songs.filter((s) => plain(query.trim()).split(/\s+/).every((w) => plain(`${s.title} ${s.artist}`).includes(w)));
+
 function render() {
-  const query = plain($("search").value.trim()), sort = $("sort").value;
-  const shown = songs.filter((s) => query.split(/\s+/).every((w) => plain(`${s.title} ${s.artist}`).includes(w)));
+  const query = $("search").value, sort = $("sort").value, shown = searched(query);
   const by = (key) => (a, b) => a[key].localeCompare(b[key], undefined, { sensitivity: "base", numeric: true });
   if (sort === "title") shown.sort(by("title"));
   if (sort === "length") shown.sort((a, b) => (b.duration || 0) - (a.duration || 0));
@@ -162,6 +164,7 @@ function render() {
     ? `${songs.length} ${songs.length === 1 ? "song" : "songs"}, ${total(seconds)} of music${searching ? `. Finding albums, ${searching} to go` : ""}` : "";
   $("filters").hidden = !songs.length;
   $("zip").disabled = !songs.length;
+  $("shuffle").disabled = !shown.length;
   $("empty").hidden = shown.length > 0;
   $("empty").textContent = songs.length ? "No song or artist matches that search."
     : me ? "The list is empty. Paste a YouTube link above to add the first song."
@@ -464,14 +467,36 @@ try {
 
 /* ---------- player ---------- */
 
-const ICONS = { play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
-let current = null, queue = [], misses = 0, skipTimer = null;
+const ICONS = { shuffle: "M3 6h3.5l11 12H21M3 18h3.5l3-3.3M14.5 9.3l3-3.3H21M18.5 3l3 3-3 3M18.5 15l3 3-3 3", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
+let current = null, misses = 0, skipTimer = null;
+let queue = [];              // in order: the list as it looked when you pressed play
+let scope = "";              // on shuffle: the search it was started with, "" = all songs
+let trail = [], at = -1;     // what was played since the player opened, so "previous" works on shuffle too
+let upcoming = null;         // the song shuffle has already drawn
+
+/* What this browser has heard, oldest first. Shuffle uses it to leave recent songs alone, also after a restart. */
+const heard = {
+  ids: (() => { try { const x = JSON.parse(localStorage.getItem("holy-grail-heard")); return Array.isArray(x) ? x : []; } catch { return []; } })(),
+  add(id) {
+    if (this.ids.at(-1) === id) return;
+    this.ids = [...this.ids, id].slice(-3000);
+    try { localStorage.setItem("holy-grail-heard", JSON.stringify(this.ids)); } catch { /* private window */ }
+  },
+};
+let shuffling = false;
+try { shuffling = localStorage.getItem("holy-grail-shuffle") === "1"; } catch { /* private window */ }
+function setShuffle(on) {
+  shuffling = on;
+  upcoming = null;
+  try { localStorage.setItem("holy-grail-shuffle", on ? "1" : "0"); } catch { /* private window */ }
+}
 
 const player = new Player($("player-video"), {
   state(playing) {
     if (playing) {
       misses = 0;
       $("player-note").hidden = true;
+      heard.add(current);
     }
     showPlaying();
   },
@@ -480,6 +505,7 @@ const player = new Player($("player-video"), {
     const song = songs.find((s) => s.id === current);
     const why = code === 101 || code === 150 ? "The owner only allows this one on YouTube." : code === 100 ? "This video was removed or is private." : "YouTube can't play this one here.";
     misses++;
+    heard.add(current); // so shuffle doesn't try it again right away
     const goOn = misses < 5 && nextId(1);
     $("player-note").replaceChildren(why + (goOn ? " Playing the next song. " : " "),
       ...(song ? [el("a", { href: `https://www.youtube.com/watch?v=${song.id}`, target: "_blank", rel: "noopener", textContent: "Open on YouTube" })] : []));
@@ -489,13 +515,12 @@ const player = new Player($("player-video"), {
   },
 });
 
-/** Plays a song; the songs around it in the list, as sorted and searched right now, become the queue. */
-function play(id, ids = queue, keepNote = false) {
+function play(id, keepNote = false) {
   const song = songs.find((s) => s.id === id);
   if (!song) return;
   clearTimeout(skipTimer);
   current = id;
-  queue = ids;
+  upcoming = null;
   if (!keepNote) $("player-note").hidden = true;
   $("player").hidden = false;
   document.body.classList.add("has-player");
@@ -503,22 +528,57 @@ function play(id, ids = queue, keepNote = false) {
   showPlaying();
 }
 
-/** The nearest song in that direction that is still in the list. */
-function nextId(direction) {
-  for (let i = queue.indexOf(current) + direction; i >= 0 && i < queue.length; i += direction) {
-    if (songs.some((s) => s.id === queue[i])) return queue[i];
-  }
-  return null;
+/**
+ * Someone picked this song. In order, the list on screen plays after it. On shuffle it goes on with all songs,
+ * or with the search in `within` when the Shuffle button was used on search results.
+ */
+function start(id, within = "") {
+  queue = shownIds;
+  scope = within;
+  trail = [...trail.slice(0, at + 1), id];
+  at = trail.length - 1;
+  play(id);
 }
+
+const inList = (id) => songs.some((s) => s.id === id);
+
+function nextId(direction) {
+  if (!shuffling) {
+    for (let i = queue.indexOf(current) + direction; i >= 0 && i < queue.length; i += direction) {
+      if (inList(queue[i])) return queue[i];
+    }
+    return null;
+  }
+  for (let i = at + direction; i >= 0 && i < trail.length; i += direction) {
+    if (inList(trail[i])) return trail[i];
+  }
+  if (direction < 0) return null;
+  if (!inList(upcoming)) {
+    const past = heard.ids.at(-1) === current ? heard.ids : [...heard.ids, current];
+    upcoming = pickNext(searched(scope), past)?.id || null;
+  }
+  return upcoming;
+}
+
 function step(direction, keepNote) {
   const id = nextId(direction);
-  if (id) play(id, queue, keepNote);
+  if (!id) return;
+  const known = trail.indexOf(id, direction > 0 ? at + 1 : 0);
+  if (shuffling && direction < 0) at = trail.lastIndexOf(id, at - 1);
+  else if (shuffling && known > at) at = known;
+  else {
+    trail = [...trail.slice(0, at + 1), id];
+    at = trail.length - 1;
+  }
+  play(id, keepNote);
 }
 
 function closePlayer() {
   clearTimeout(skipTimer);
   player.close();
   current = null;
+  trail = [];
+  at = -1;
   misses = 0;
   $("player").hidden = true;
   document.body.classList.remove("has-player");
@@ -544,15 +604,29 @@ function showPlaying() {
     setIcon(li.querySelector(".play"), mine && player.playing ? "pause" : "play", `${mine && player.playing ? "Pause" : "Play"} ${title}`);
   }
   setIcon($("player-toggle"), player.playing ? "pause" : "play", player.playing ? "Pause" : "Play");
+  $("player-shuffle").setAttribute("aria-pressed", shuffling);
+  if (!current) return;
+  const next = songs.find((s) => s.id === nextId(1));
   $("player-previous").disabled = !nextId(-1);
-  $("player-next").disabled = !nextId(1);
+  $("player-next").disabled = !next;
+  $("player-upcoming").textContent = next ? `Next: ${next.title} by ${next.artist}` : "This is the last song in the list";
 }
 
-for (const name of ["previous", "next", "close"]) setIcon($(`player-${name}`), name);
+for (const name of ["shuffle", "previous", "next", "close"]) setIcon($(`player-${name}`), name);
 $("player-previous").onclick = () => step(-1);
 $("player-next").onclick = () => step(1);
 $("player-toggle").onclick = () => player.toggle();
 $("player-close").onclick = closePlayer;
+$("player-shuffle").onclick = () => {
+  setShuffle(!shuffling);
+  showPlaying();
+};
+$("shuffle").prepend(icon(ICONS.shuffle));
+$("shuffle").onclick = () => {
+  setShuffle(true);
+  const first = pickNext(searched($("search").value), current ? [...heard.ids, current] : heard.ids);
+  if (first) start(first.id, $("search").value);
+};
 
 /* ---------- zip ---------- */
 
