@@ -518,7 +518,7 @@ try {
 
 /* ---------- player ---------- */
 
-const ICONS = { outside: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6", shuffle: "M3 6h3.5l11 12H21M3 18h3.5l3-3.3M14.5 9.3l3-3.3H21M18.5 3l3 3-3 3M18.5 15l3 3-3 3", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
+const ICONS = { loud: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11", quiet: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6", muted: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5", outside: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6", shuffle: "M3 6h3.5l11 12H21M3 18h3.5l3-3.3M14.5 9.3l3-3.3H21M18.5 3l3 3-3 3M18.5 15l3 3-3 3", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
 let current = null, misses = 0, skipTimer = null;
 let queue = [];              // in order: the list as it looked when you pressed play
 let scope = "";              // on shuffle: the search it was started with, "" = all songs
@@ -617,6 +617,7 @@ const player = new Player($("player-video"), {
     position = seconds;
     if (Date.now() - rememberedAt > 2000) remember();
   },
+  volume: showVolume,
   ended: () => step(1),
   async error(code) {
     const song = songs.find((s) => s.id === current);
@@ -749,6 +750,35 @@ $("player-previous").onclick = () => step(-1);
 $("player-next").onclick = () => step(1);
 $("player-toggle").onclick = togglePlay;
 $("player-close").onclick = closePlayer;
+
+/* Volume, remembered in this browser. */
+function showVolume(volume, muted) {
+  const level = muted ? 0 : volume;
+  $("player-volume").value = level;
+  $("player-volume").style.setProperty("--level", `${level}%`);
+  $("player-volume").setAttribute("aria-valuetext", `${level}%`);
+  setIcon($("player-mute"), level === 0 ? "muted" : level < 50 ? "quiet" : "loud", level === 0 ? "Turn sound on" : "Mute");
+  try { localStorage.setItem("holy-grail-volume", JSON.stringify({ volume, muted })); } catch { /* private window */ }
+}
+function changeVolume(volume, muted) {
+  player.setVolume(volume, muted);
+  showVolume(volume, muted);
+}
+$("player-volume").oninput = (e) => changeVolume(Number(e.target.value), false);
+$("player-mute").onclick = () => {
+  const silent = player.muted || player.volume === 0;
+  changeVolume(silent && player.volume === 0 ? 50 : player.volume, !silent);
+};
+{
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("holy-grail-volume")); } catch { /* private window */ }
+  const volume = Number.isFinite(saved?.volume) ? Math.min(100, Math.max(0, Math.round(saved.volume))) : 100;
+  changeVolume(volume, saved?.muted === true);
+  // iPhones and iPads only let their own buttons set the volume, so a slider would do nothing there.
+  const probe = document.createElement("audio");
+  probe.volume = 0.5;
+  $("player-volume").hidden = probe.volume !== 0.5;
+}
 $("player-shuffle").onclick = () => {
   setShuffle(!shuffling);
   showPlaying();

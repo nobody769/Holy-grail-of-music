@@ -6,11 +6,14 @@ const HOST = "https://www.youtube-nocookie.com";
 const ENDED = 0, PLAYING = 1, BUFFERING = 3;
 
 export class Player {
-  /** on.state(playing), on.time(seconds), on.ended(), on.error(code) */
+  /** on.state(playing), on.time(seconds), on.volume(0-100, muted), on.ended(), on.error(code) */
   constructor(box, on) {
     this.box = box;
     this.on = on;
     this.frame = null;
+    this.volume = 100;
+    this.muted = false;
+    this.volumeSetAt = 0;
     addEventListener("message", (e) => this.#receive(e));
   }
 
@@ -34,6 +37,14 @@ export class Player {
     // The player only starts reporting once it has been greeted, so greet until it answers.
     this.greeting = setInterval(() => this.#send({ event: "listening", id: 1, channel: "widget" }), 250);
     this.box.replaceChildren(frame);
+  }
+
+  setVolume(volume, muted) {
+    this.volume = volume;
+    this.muted = muted;
+    this.volumeSetAt = Date.now();
+    this.#command("setVolume", volume);
+    this.#command(muted ? "mute" : "unMute");
   }
 
   toggle() {
@@ -63,6 +74,16 @@ export class Player {
       clearInterval(this.greeting);
       this.#command("addEventListener", "onStateChange");
       this.#command("addEventListener", "onError");
+      this.setVolume(this.volume, this.muted);
+    }
+    // Someone used the volume inside YouTube's own player. Reports right after a change of ours are still the old value.
+    const { volume, muted } = data.info || {};
+    if (Date.now() - this.volumeSetAt > 1500 && (typeof volume === "number" || typeof muted === "boolean")) {
+      const now = [volume ?? this.volume, muted ?? this.muted];
+      if (now[0] !== this.volume || now[1] !== this.muted) {
+        [this.volume, this.muted] = now;
+        this.on.volume(...now);
+      }
     }
     if (data.event === "onError") this.on.error(Number(data.info));
     if (data.event === "onStateChange") this.#state(Number(data.info));
@@ -72,7 +93,10 @@ export class Player {
   }
 
   #state(state) {
-    if (state === PLAYING) this.started = true;
+    if (state === PLAYING && !this.started) {
+      this.started = true;
+      this.setVolume(this.volume, this.muted); // YouTube may start with a volume of its own
+    }
     const playing = state === PLAYING || (state === BUFFERING && this.playing);
     if (playing !== this.playing) {
       this.playing = playing;
