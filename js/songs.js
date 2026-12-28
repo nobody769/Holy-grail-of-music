@@ -1,6 +1,7 @@
 // The list itself.
 import { read, update } from "./github.js";
 import { SongIndex, tidyNames } from "./matching.js";
+import { groupKey, move, resetAlbum } from "./order.js";
 import { fetchPlaylist, fetchVideo, parseLink } from "./youtube.js";
 
 const FILE = "songs.json";
@@ -52,9 +53,13 @@ export function edit(me, id, { title, artist, released, album }) {
   if (released === "album" && !album) throw new Error("Fill in the album.");
   return update(FILE, me.keys.github, `Edit ${title}`, (list) => list.map((s) => {
     if (s.id !== id) return s;
-    const { album: oldAlbum, year, ...rest } = s, changed = { ...rest, title, artist };
+    const { album: oldAlbum, year, track, place, ...rest } = s, changed = { ...rest, title, artist };
     if (released === "find") return changed;
     const name = released === "album" ? album : "";
+    if (name === oldAlbum && artist === s.artist) {
+      if (place !== undefined) changed.place = place;
+      if (track !== undefined && title === s.title) changed.track = track; // else it's looked up again
+    }
     const sameYear = name === oldAlbum ? year : name && list.find((x) => x.album === name && x.artist === artist)?.year;
     return { ...changed, album: name, ...(sameYear && { year: sameYear }) };
   }));
@@ -86,6 +91,19 @@ export const saveAlbums = (me, details) =>
     });
     return changed ? next : null;
   });
+
+/** numbers: Map of id -> track number or null. key: the album they were looked up for. */
+export const saveTracks = (me, numbers, key) =>
+  update(FILE, me.keys.github, "Add track numbers", (list) => {
+    const fits = (s) => numbers.has(s.id) && groupKey(s) === key && s.track !== numbers.get(s.id);
+    return list.some(fits) ? list.map((s) => (fits(s) ? { ...s, track: numbers.get(s.id) } : s)) : null;
+  });
+
+export const moveSong = (me, song, where, mode) =>
+  update(FILE, me.keys.github, `Move ${song.title}`, (list) => move(list, song.id, where, mode));
+
+export const useAlbumOrder = (me, song) =>
+  update(FILE, me.keys.github, `Reset the order of ${song.album || "singles"}`, (list) => resetAlbum(list, groupKey(song)));
 
 export const remove = (me, song) =>
   update(FILE, me.keys.github, `Remove ${song.title}`, (list) => (list.some((s) => s.id === song.id) ? list.filter((s) => s.id !== song.id) : null));

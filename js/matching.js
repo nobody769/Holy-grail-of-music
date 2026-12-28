@@ -149,7 +149,7 @@ export function versionOf(title) {
 }
 
 /** Number of typos between two strings, giving up above `limit`. */
-function typos(a, b, limit) {
+export function typos(a, b, limit) {
   if (Math.abs(a.length - b.length) > limit) return limit + 1;
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {

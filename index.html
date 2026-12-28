@@ -40,15 +40,19 @@
   <div id="filters" hidden>
     <input id="search" type="search" placeholder="Search songs and artists" aria-label="Search songs and artists">
     <button type="button" id="shuffle" class="gold">Shuffle</button>
+    <button type="button" id="order" class="quiet" hidden>Change order</button>
     <label>Sort by
       <select id="sort">
         <option value="artist">Artist and album</option>
+        <option value="own">Our own order</option>
         <option value="new">Newest</option>
         <option value="title">Song</option>
         <option value="length">Length</option>
       </select>
     </label>
   </div>
+
+  <p id="order-help" hidden></p>
 
   <ol id="songs"></ol>
   <p id="empty" hidden></p>

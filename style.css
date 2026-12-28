@@ -66,6 +66,14 @@ label { display: block; }
 .album-head { display: flex; align-items: baseline; gap: .7rem; margin: 1.1rem 0 .3rem; }
 .album-head h3 { margin: 0; }
 .spine .album { font-weight: 400; margin-left: .9rem; }
+.spine .grip { cursor: grab; touch-action: none; }
+.aside { transition: transform .15s; }
+.dragged { position: relative; z-index: 1; box-shadow: 0 .5rem 1.5rem #000a; }
+.dragged.single { background: var(--wine-deep); }
+.dragged .grip { cursor: grabbing; }
+#order { flex: none; }
+#order[aria-pressed="true"] { background: #fff; color: var(--ink); }
+#order-help { margin: 0 0 1rem; }
 .badge { flex: none; align-self: center; font-size: 1rem; line-height: 1; padding: .3rem .5rem; border: 1.5px solid currentColor; border-radius: 3px; white-space: nowrap; }
 a.play svg { fill: none !important; }
 .spine .names { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: .9rem; }
@@ -162,4 +170,4 @@ pre { background: var(--wine); padding: .8rem; white-space: pre-wrap; overflow-w
   .spine .icons button { width: 2.5rem; }
 }
 @media (max-width: 30rem) { #player { left: 0; right: 0; bottom: 0; width: auto; border-radius: 0; } .pair { grid-template-columns: 1fr; } dialog { padding: 1.25rem; } }
-@media (prefers-reduced-motion: reduce) { .new { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .new { animation: none; } .aside { transition: none; } }

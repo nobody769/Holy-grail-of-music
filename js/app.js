@@ -1,5 +1,6 @@
 import * as accounts from "./accounts.js";
-import { Busy, lookUp } from "./albums.js";
+import { Busy, lookUp, trackNumbers } from "./albums.js";
+import { byAlbum, byOwnOrder, groupKey, move } from "./order.js";
 import * as list from "./songs.js";
 import { artistKey, compact } from "./matching.js";
 import { Player } from "./player.js";
@@ -7,7 +8,7 @@ import { pickNext } from "./shuffle.js";
 import { fetchVideo, findAlternative, findBlocked } from "./youtube.js";
 
 const $ = (id) => document.getElementById(id);
-let shownIds = [], songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0, searching = 0;
+let shownIds = [], songs = [], me = null, setupMode = false, fresh = new Set(), loadedAt = 0, searching = 0, ordering = false, dragging = false;
 
 /* The login is remembered in this browser until you log out. */
 const memory = {
@@ -116,7 +117,17 @@ function spine(song, grouped) {
   const share = Math.min(1, Math.max(0, ((song.duration || 0) - 120) / 300));
   li.style.setProperty("--w", `${64 + 36 * share}%`);
   if (fresh.has(song.id)) li.classList.add("new");
-  if (me) {
+  if (me && ordering) {
+    const grip = el("button", { type: "button", className: "grip", title: "Drag to move" }, icon("M5 8h14M5 12h14M5 16h14"));
+    grip.setAttribute("aria-label", `Move ${song.title}. Use the up and down arrow keys, or drag.`);
+    grip.onpointerdown = (e) => drag(e, li, song);
+    grip.onkeydown = (e) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      nudge(li, song, e.key === "ArrowUp" ? -1 : 1);
+    };
+    li.append(el("div", { className: "icons" }, grip));
+  } else if (me) {
     const edit = el("button", { type: "button", title: "Edit", onclick: () => openEdit(song) }, icon("M4 20l1-5L16 4l4 4L9 19z"));
     const remove = el("button", { type: "button", title: "Remove", onclick: () => removeSong(song) }, icon("M6 6l12 12M18 6L6 18"));
     edit.setAttribute("aria-label", `Edit ${song.title}`);
@@ -139,12 +150,14 @@ function withHeadings(shown) {
       album = undefined;
       rows.push(el("li", { className: "artist-head" }, el("h2", { textContent: song.artist })));
     }
-    const key = song.album ? "album " + compact(song.album) : song.album === "" ? "single" : "unknown";
+    const key = groupKey(song);
     if (key !== album) {
       album = key;
       const year = song.album ? albumYear(song) : 9999;
-      const name = song.album || (key === "single" ? "Singles" : me ? "Album not known, add it with the pencil" : "Album not known");
-      rows.push(el("li", { className: "album-head" }, el("h3", { textContent: name }), year < 9999 ? el("span", { textContent: year }) : null));
+      const name = song.album || (song.album === "" ? "Singles" : me ? "Album not known, add it with the pencil" : "Album not known");
+      rows.push(el("li", { className: "album-head" }, el("h3", { textContent: name }), year < 9999 ? el("span", { textContent: year }) : null,
+        ordering && song.album && songs.some((s) => s.place !== undefined && groupKey(s) === key)
+          ? el("button", { type: "button", className: "link", textContent: "Use the album's order", onclick: () => resetOrder(song) }) : null));
     }
     rows.push(spine(song, true));
   }
@@ -154,19 +167,19 @@ function withHeadings(shown) {
 const searched = (query) => songs.filter((s) => plain(query.trim()).split(/\s+/).every((w) => plain(`${s.title} ${s.artist}`).includes(w)));
 
 function render() {
-  const query = $("search").value, sort = $("sort").value, shown = searched(query);
+  if (dragging) return; // never redraw the list under someone's finger; dropping the song does it
+  const query = $("search").value, sort = $("sort").value;
+  let shown = searched(query);
   const by = (key) => (a, b) => a[key].localeCompare(b[key], undefined, { sensitivity: "base", numeric: true });
   if (sort === "title") shown.sort(by("title"));
+  if (sort === "artist") shown = byAlbum(songs).filter((s) => shown.includes(s));
+  if (sort === "own") shown = byOwnOrder(songs).filter((s) => shown.includes(s));
   if (sort === "length") shown.sort((a, b) => (b.duration || 0) - (a.duration || 0));
-  if (sort === "artist") {
-    // Artists by name; under each, albums by year, then singles, then songs without a known album.
-    const place = (s) => (s.album ? 0 : s.album === "" ? 1 : 2);
-    shown.sort((a, b) => artistKey(a.artist).localeCompare(artistKey(b.artist)) || place(a) - place(b) ||
-      (place(a) === 0 ? albumYear(a) - albumYear(b) || compact(a.album).localeCompare(compact(b.album)) : 0) || by("title")(a, b));
-  }
+  const grabbed = document.activeElement?.closest(".grip")?.closest(".spine").dataset.id; // moving with the arrow keys
   shownIds = shown.map((s) => s.id);
   $("songs").replaceChildren(...(sort === "artist" ? withHeadings(shown) : shown.map((s) => spine(s, false))));
   showPlaying();
+  if (grabbed) $("songs").querySelector(`[data-id="${CSS.escape(grabbed)}"] .grip`)?.focus();
   fresh.clear();
 
   const seconds = songs.reduce((n, s) => n + (s.duration || 0), 0);
@@ -175,6 +188,12 @@ function render() {
   $("filters").hidden = !songs.length;
   $("zip").disabled = !songs.length;
   $("shuffle").disabled = !shown.length;
+  $("order").hidden = !me;
+  $("order").setAttribute("aria-pressed", ordering);
+  $("order").textContent = ordering ? "Done" : "Change order";
+  $("order-help").hidden = !ordering;
+  $("order-help").textContent = sort === "own" ? "Drag songs by the lines on the right. Everyone sees this order when they sort by Our own order."
+    : "Drag songs by the lines on the right to move them inside their album. To mix albums, sort by Our own order.";
   $("empty").hidden = shown.length > 0;
   $("empty").textContent = songs.length ? "No song or artist matches that search."
     : me ? "The list is empty. Paste a YouTube link above to add the first song."
@@ -192,6 +211,7 @@ function show(newSongs) {
 const loadSongs = async () => show(await list.load(me));
 
 function showUser() {
+  if (!me) ordering = false;
   $("open-login").hidden = !!me;
   $("logout").hidden = $("open-settings").hidden = $("tools").hidden = $("who").hidden = !me;
   $("who").textContent = me ? me.name : "";
@@ -389,6 +409,21 @@ onSubmit("add", async ({ url }, form) => {
   }
 });
 
+/* One album at a time: get its track list and put our songs in that order. */
+async function findTracks() {
+  const done = new Set();
+  for (;;) {
+    const song = me && songs.find((s) => s.album && s.track === undefined && !done.has(groupKey(s)));
+    if (!song) return;
+    const key = groupKey(song);
+    done.add(key);
+    searching = 1;
+    $("totals").textContent = $("totals").textContent.replace(/\. (Finding|Sorting).*|$/, `. Sorting ${song.album}`);
+    const numbers = await trackNumbers(songs.filter((s) => groupKey(s) === key));
+    if (me) show(await list.saveTracks(me, numbers, key));
+  }
+}
+
 /* Songs without album details are looked up in the background, for whoever is logged in. */
 let albumsPaused = false;
 async function findAlbums() {
@@ -405,7 +440,7 @@ async function findAlbums() {
     for (let song = next(); song && me; song = next()) {
       seen.add(song.id);
       searching = songs.filter((s) => s.album === undefined && !seen.has(s.id)).length + 1;
-      $("totals").textContent = $("totals").textContent.replace(/\. Finding.*|$/, `. Finding albums, ${searching} to go`);
+      $("totals").textContent = $("totals").textContent.replace(/\. (Finding|Sorting).*|$/, `. Finding albums, ${searching} to go`);
       const artists = [...new Set(songs.map((s) => s.artist))];
       found.set(song.id, { before: { title: song.title, artist: song.artist }, ...await lookUp(song, artists) });
       if (found.size >= 15) await save();
@@ -416,9 +451,10 @@ async function findAlbums() {
   }
   try {
     if (me) await save();
+    if (!albumsPaused) await findTracks();
   } catch (e) {
     albumsPaused = true;
-    console.warn(e);
+    if (!(e instanceof Busy)) console.warn(e);
   }
   searching = 0;
   render();
@@ -507,14 +543,124 @@ function reveal(id) {
 }
 
 $("search").oninput = render;
+function setSort(value) {
+  $("sort").value = value;
+  try { localStorage.setItem("holy-grail-sort", value); } catch { /* private window */ }
+}
 $("sort").onchange = () => {
-  try { localStorage.setItem("holy-grail-sort", $("sort").value); } catch { /* private window */ }
+  setSort($("sort").value);
+  if (!["artist", "own"].includes($("sort").value)) ordering = false;
   render();
 };
 try {
   const saved = localStorage.getItem("holy-grail-sort");
   if ([...$("sort").options].some((o) => o.value === saved)) $("sort").value = saved;
 } catch { /* private window */ }
+
+/* ---------- changing the order ---------- */
+
+$("order").onclick = () => {
+  ordering = !ordering;
+  if (ordering && !["artist", "own"].includes($("sort").value)) setSort("own");
+  render();
+};
+
+/** Rows a song can trade places with: its own album, or everything in "our own order". */
+function siblings(song) {
+  const rows = [...$("songs").querySelectorAll(".spine")];
+  if ($("sort").value === "own") return rows;
+  const key = groupKey(song);
+  return rows.filter((row) => groupKey(songs.find((s) => s.id === row.dataset.id)) === key);
+}
+
+let moves = Promise.resolve(), unsaved = 0; // saved one after another
+function place(song, rows, index) {
+  const mode = $("sort").value === "own" ? "own" : "album";
+  const where = { after: rows[index - 1]?.dataset.id ?? null, before: rows[index + 1]?.dataset.id ?? null };
+  const next = move(songs, song.id, where, mode);
+  if (!next) return render();
+  // Show it at once, save in the background. What's playing in order continues in the new order.
+  const following = queue.length === shownIds.length && queue.every((id, i) => id === shownIds[i]);
+  songs = next;
+  render();
+  if (following) queue = shownIds;
+  showPlaying();
+  unsaved++;
+  moves = moves.then(() => list.moveSong(me, song, where, mode)).then((saved) => {
+    if (--unsaved === 0) show(saved); // with more moves waiting, the screen is already ahead of this
+  }).catch(async (e) => {
+    unsaved--;
+    say(`The new order wasn't saved. ${e.message}`);
+    await loadSongs().catch(() => {});
+  });
+}
+
+function nudge(li, song, step) {
+  const rows = siblings(song), from = rows.indexOf(li), to = from + step;
+  if (to < 0 || to >= rows.length) return;
+  rows.splice(from, 1);
+  rows.splice(to, 0, li);
+  place(song, rows, to);
+}
+
+function drag(e, li, song) {
+  if (e.button || dragging) return;
+  e.preventDefault();
+  const grip = e.currentTarget, rows = siblings(song), from = rows.indexOf(li);
+  if (rows.length < 2) return;
+  dragging = true;
+  // Where everything is on the page. Rows only slide aside while dragging; the list itself changes on dropping.
+  const boxes = rows.map((row) => { const r = row.getBoundingClientRect(); return { top: r.top + scrollY, height: r.height }; });
+  const mine = boxes[from], room = mine.height + 3, grab = e.clientY + scrollY - mine.top;
+  let y = e.clientY, to = from, frame = 0;
+  grip.setPointerCapture(e.pointerId);
+  li.classList.add("dragged");
+  rows.forEach((row) => row !== li && row.classList.add("aside"));
+
+  const follow = () => {
+    const top = y + scrollY - grab, bottom = top + mine.height, middle = (i) => boxes[i].top + boxes[i].height / 2;
+    to = from;
+    while (to < rows.length - 1 && bottom > middle(to + 1)) to++;
+    if (to === from) while (to > 0 && top < middle(to - 1)) to--;
+    rows.forEach((row, i) => {
+      const shift = row === li ? top - mine.top : i > from && i <= to ? -room : i < from && i >= to ? room : 0;
+      row.style.transform = shift ? `translateY(${shift}px)` : "";
+    });
+  };
+  const scroll = () => {
+    const edge = 90, speed = y < edge ? y - edge : y > innerHeight - edge ? y - innerHeight + edge : 0;
+    if (speed) {
+      scrollBy(0, speed / 6);
+      follow();
+    }
+    frame = requestAnimationFrame(scroll);
+  };
+  const finish = (save) => {
+    cancelAnimationFrame(frame);
+    stop.abort();
+    dragging = false;
+    rows.splice(from, 1);
+    rows.splice(to, 0, li);
+    if (save && to !== from) place(song, rows, to);
+    else render();
+  };
+  const stop = new AbortController(), { signal } = stop;
+  addEventListener("pointermove", (m) => { if (m.pointerId === e.pointerId) { y = m.clientY; follow(); } }, { signal });
+  addEventListener("pointerup", (u) => { if (u.pointerId === e.pointerId) finish(true); }, { signal });
+  addEventListener("pointercancel", (u) => { if (u.pointerId === e.pointerId) finish(false); }, { signal });
+  addEventListener("blur", () => finish(false), { signal });
+  addEventListener("keydown", (k) => { if (k.key === "Escape") finish(false); }, { signal, capture: true });
+  frame = requestAnimationFrame(scroll);
+}
+
+async function resetOrder(song) {
+  try {
+    await moves;
+    show(await list.useAlbumOrder(me, song));
+  } catch (e) {
+    say(e.message);
+  }
+}
 
 /* ---------- player ---------- */
 

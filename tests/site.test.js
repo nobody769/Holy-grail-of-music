@@ -167,3 +167,22 @@ test("songs that can't play here get another upload of the same song", async () 
   songs = await list.savePlayback(me, new Map([[song.id, null]]));
   assert.ok(!("blocked" in songs[0]) && !("alt" in songs[0]) && songs[0].title === "Bohemian Rhapsody");
 });
+
+test("track numbers, moving songs and going back to the album's order are saved", async () => {
+  const me = await accounts.setup(ADMIN);
+  await list.add(me, "https://youtu.be/aaaaaaaaaaa");
+  let songs = (await list.add(me, "https://youtu.be/ccccccccccc")).songs;
+  const [first, second] = songs, album = { artist: "Queen", released: "album", album: "Hits" };
+  await list.edit(me, first.id, { title: "One", ...album });
+  songs = await list.edit(me, second.id, { title: "Two", ...album });
+  const key = "queen|0|hits", song = (id) => songs.find((s) => s.id === id);
+  songs = await list.saveTracks(me, new Map([[first.id, 1001], [second.id, 1002]]), key);
+  songs = await list.moveSong(me, song(first.id), { after: second.id }, "album");
+  assert.ok(song(first.id).place > 1002);
+  songs = await list.edit(me, first.id, { title: "One!", ...album });
+  assert.ok(song(first.id).place && !("track" in song(first.id)), "a new title is looked up again, but stays where it was put");
+  songs = await list.useAlbumOrder(me, song(first.id));
+  assert.ok(!("place" in song(first.id)));
+  songs = await list.edit(me, second.id, { title: "Two", ...album, album: "Other" });
+  assert.ok(!("track" in song(second.id)));
+});
