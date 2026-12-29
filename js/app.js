@@ -4,6 +4,8 @@ import { byAlbum, byOwnOrder, groupKey, move } from "./order.js";
 import * as list from "./songs.js";
 import { artistKey, compact } from "./matching.js";
 import { Player } from "./player.js";
+import { FilePlayer } from "./fileplayer.js";
+import { loadFiles, matchFile, readTags, removeAllFiles, removeFile, saveFile } from "./files.js";
 import { pickNext } from "./shuffle.js";
 import { fetchVideo, findAlternative, findBlocked } from "./youtube.js";
 
@@ -92,7 +94,8 @@ function icon(path) {
 
 /* Which upload plays: the song's own, another one when YouTube blocks that here, or null when there is none. */
 const blockedNow = new Set(); // found out while playing, for visitors who can't save it
-const playId = (song) => (blockedNow.has(playedAs(song)) ? null : playedAs(song));
+let ownFiles = new Map(); // song id -> music file someone added on this device
+const playId = (song) => (ownFiles.has(song.id) ? song.id : blockedNow.has(playedAs(song)) ? null : playedAs(song));
 const playedAs = (song) => (song.blocked ? song.alt || null : song.id);
 const onYouTube = (id) => `https://www.youtube.com/watch?v=${id}`;
 
@@ -109,6 +112,7 @@ function spine(song, grouped) {
       grouped ? null : el("span", { className: "artist", textContent: song.artist },
         song.album != null ? el("span", { className: "album", textContent: song.album || "Single" }) : null),
       !playId(song) ? el("span", { className: "badge", textContent: "Only on YouTube", title: "YouTube doesn't let this one play on other websites" })
+        : ownFiles.has(song.id) ? el("span", { className: "badge", textContent: "Your file", title: "Plays from your own file on this device, also with the screen off" })
         : song.blocked ? el("span", { className: "badge", textContent: "Other upload", title: "The original can't play here, so another upload of the same song plays instead" }) : null),
     el("span", { className: "length", textContent: clock(song.duration), title: song.duration ? "" : "Length unknown" }));
   li.dataset.id = song.id;
@@ -527,6 +531,7 @@ async function removeSong(song) {
   try {
     show(await list.remove(me, song));
     if (song.id === current) closePlayer();
+    if (ownFiles.delete(song.id)) removeFile(song.id).catch(() => {});
   } catch (e) {
     say(e.message);
   }
@@ -665,7 +670,7 @@ async function resetOrder(song) {
 /* ---------- player ---------- */
 
 const ICONS = { loud: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11", quiet: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6", muted: "M4 9.5v5h3.5L12 19V5L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5", outside: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6", shuffle: "M3 6h3.5l11 12H21M3 18h3.5l3-3.3M14.5 9.3l3-3.3H21M18.5 3l3 3-3 3M18.5 15l3 3-3 3", play: "M7 4l13 8-13 8z", pause: "M8 5v14M16 5v14", previous: "M6 5v14M19 5l-10 7 10 7z", next: "M18 5v14M5 5l10 7-10 7z", close: "M6 6l12 12M18 6L6 18" };
-let current = null, misses = 0, skipTimer = null;
+let current = null, misses = 0, skipTimer = null, noteStays = false;
 let queue = [];              // in order: the list as it looked when you pressed play
 let scope = "";              // on shuffle: the search it was started with, "" = all songs
 let trail = [], at = -1;     // what was played since the player opened, so "previous" works on shuffle too
@@ -749,11 +754,11 @@ function togglePlay() {
   else player.toggle();
 }
 
-const player = new Player($("player-video"), {
+const events = {
   state(playing) {
     if (playing) {
       misses = 0;
-      $("player-note").hidden = true;
+      $("player-note").hidden = !noteStays;
       heard.add(current);
     }
     showPlaying();
@@ -768,6 +773,16 @@ const player = new Player($("player-video"), {
   ended: () => step(1),
   async error(code) {
     const song = songs.find((s) => s.id === current);
+    if (code === "file") {
+      ownFiles.delete(current); // until the next visit; it may just be a format this browser can't play
+      render();
+      if (!song || !usable(song)) return step(1);
+      play(song.id, false, position);
+      noteStays = true;
+      $("player-note").textContent = "This browser can't play your file of this song, so it plays from YouTube.";
+      $("player-note").hidden = false;
+      return;
+    }
     if (song && [100, 101, 150].includes(code)) {
       if (await replaceUpload(song)) return;
       if (current !== song.id) return;
@@ -782,7 +797,30 @@ const player = new Player($("player-video"), {
     clearTimeout(skipTimer);
     if (goOn) skipTimer = setTimeout(() => step(1, true), 4000);
   },
-});
+};
+const youtube = new Player($("player-video"), events), filePlayer = new FilePlayer($("player-video"), () => ownFiles, events);
+let player = youtube;
+function usePlayer(next) {
+  if (next === player) return;
+  const { volume, muted } = player;
+  player.close();
+  player = next;
+  player.setVolume(volume, muted);
+}
+
+/* Buttons on the lock screen, for people's own files. YouTube's player brings its own. */
+const lockScreen = navigator.mediaSession;
+function updateLockScreen(song) {
+  if (!lockScreen) return;
+  const own = player === filePlayer && song;
+  lockScreen.metadata = own ? new MediaMetadata({ title: song.title, artist: song.artist, album: song.album || "",
+    artwork: [{ src: `https://i.ytimg.com/vi/${song.id}/mqdefault.jpg`, sizes: "320x180", type: "image/jpeg" }] }) : null;
+  const actions = { play: () => { if (!player.playing) togglePlay(); }, pause: () => { if (player.playing) togglePlay(); },
+    previoustrack: () => step(-1), nexttrack: () => step(1), seekto: (d) => filePlayer.seek(d.seekTime) };
+  for (const [name, action] of Object.entries(actions)) {
+    try { lockScreen.setActionHandler(name, own ? action : null); } catch { /* not on this browser */ }
+  }
+}
 
 function play(id, keepNote = false, from = 0) {
   const song = songs.find((s) => s.id === id);
@@ -793,10 +831,13 @@ function play(id, keepNote = false, from = 0) {
   current = id;
   position = from;
   waiting = false;
+  noteStays = false;
   if (!keepNote) $("player-note").hidden = true;
   $("player").hidden = false;
   document.body.classList.add("has-player");
+  usePlayer(ownFiles.has(id) ? filePlayer : youtube);
   player.load(playId(song), `${song.title} by ${song.artist}`, from);
+  updateLockScreen(song);
   showPlaying();
   remember();
 }
@@ -813,7 +854,10 @@ function start(id, within = "") {
   play(id);
 }
 
-const inList = (id) => songs.some((s) => s.id === id && playId(s));
+// With a phone's screen off only people's own files can start, so the others are passed over.
+const phone = matchMedia("(hover: none) and (pointer: coarse)");
+const usable = (song) => playId(song) && (ownFiles.has(song.id) || !(document.hidden && phone.matches && player === filePlayer));
+const inList = (id) => songs.some((s) => s.id === id && usable(s));
 
 function nextId(direction) {
   if (!shuffling) {
@@ -828,7 +872,7 @@ function nextId(direction) {
   if (direction < 0) return null;
   if (!inList(upcoming)) {
     const past = heard.ids.at(-1) === current ? heard.ids : [...heard.ids, current];
-    upcoming = pickNext(searched(scope).filter(playId), past)?.id || null;
+    upcoming = pickNext(searched(scope).filter(usable), past)?.id || null;
   }
   return upcoming;
 }
@@ -851,6 +895,7 @@ function closePlayer() {
   player.close();
   $("player-video").replaceChildren();
   current = null;
+  updateLockScreen(null);
   waiting = false;
   remember();
   trail = [];
@@ -963,6 +1008,72 @@ $("shuffle").onclick = () => {
   if (first) start(first.id, $("search").value);
 };
 
+/* ---------- own files ---------- */
+
+const megabytes = (n) => (n < 1e9 ? `${Math.max(1, Math.round(n / 1e6))} MB` : `${(n / 1e9).toFixed(1)} GB`);
+function showFiles() {
+  $("own-files").hidden = !phone.matches && !ownFiles.size;
+  const here = songs.filter((s) => ownFiles.has(s.id));
+  $("files-status").textContent = here.length
+    ? `${here.length} of ${songs.length} songs play from your own files (${megabytes(here.reduce((n, s) => n + ownFiles.get(s.id).size, 0))}).` : "";
+  $("files-clear").hidden = !ownFiles.size;
+}
+async function keepFile(song, file) {
+  await saveFile(song.id, file);
+  ownFiles.set(song.id, file);
+}
+
+$("own-files").onclick = () => { showFiles(); $("files-dialog").showModal(); };
+$("files-pick").onclick = () => $("files-input").click();
+$("files-input").onchange = async () => {
+  const picked = [...$("files-input").files], list_ = $("files-unknown");
+  $("files-input").value = "";
+  if (!picked.length) return;
+  $("files-pick").disabled = true;
+  $("files-error").textContent = "";
+  list_.replaceChildren();
+  navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear them when space runs low
+  try {
+    for (const [i, file] of picked.entries()) {
+      $("files-status").textContent = `Adding file ${i + 1} of ${picked.length}`;
+      const song = matchFile(file.name, await readTags(file).catch(() => ({})), songs);
+      if (song) await keepFile(song, file);
+      else list_.append(unknownFile(file));
+    }
+  } catch (e) {
+    $("files-error").textContent = e.message;
+  }
+  $("files-pick").disabled = false;
+  render();
+  showFiles();
+};
+function unknownFile(file) {
+  const choice = el("select", { onchange: async () => {
+    const song = songs.find((s) => s.id === choice.value);
+    if (!song) return;
+    try {
+      await keepFile(song, file);
+      row.remove();
+      render();
+    } catch (e) {
+      $("files-error").textContent = e.message;
+    }
+    showFiles();
+  } }, el("option", { value: "", textContent: "Which song is this?" }), ...byAlbum(songs).map((s) => el("option", { value: s.id, textContent: `${s.title} by ${s.artist}` })));
+  choice.setAttribute("aria-label", `Song for ${file.name}`);
+  const row = el("li", {}, el("span", { textContent: file.name }), choice);
+  return row;
+}
+$("files-clear").onclick = async () => {
+  if (!await ask("Remove your files from the site?", "The files on your device itself stay where they are.", [["Remove files", true], ["Cancel", null]])) return;
+  await removeAllFiles().catch(() => {});
+  if (player === filePlayer) closePlayer();
+  ownFiles = new Map();
+  render();
+  showFiles();
+};
+phone.addEventListener("change", showFiles);
+
 /* ---------- zip ---------- */
 
 const site = new URL("./", location.href).href;
@@ -991,7 +1102,9 @@ me = memory.get();
 showUser();
 $("empty").hidden = true;
 try {
+  ownFiles = await loadFiles().catch(() => new Map());
   await loadSongs();
+  showFiles();
   restore();
 } catch (e) {
   $("empty").hidden = false;

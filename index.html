@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://www.googleapis.com https://musicbrainz.org; img-src 'self' https://i.ytimg.com data:; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://www.googleapis.com https://musicbrainz.org; img-src 'self' https://i.ytimg.com data:; media-src blob:; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'none'">
 <title>Holy Grail of Music</title>
 <meta name="description" content="A growing list of the greatest songs ever made.">
 <meta name="theme-color" content="#4a0f20">
@@ -40,6 +40,7 @@
   <div id="filters" hidden>
     <input id="search" type="search" placeholder="Search songs and artists" aria-label="Search songs and artists">
     <button type="button" id="shuffle" class="gold">Shuffle</button>
+    <button type="button" id="own-files" class="quiet" hidden>Play with screen off</button>
     <button type="button" id="order" class="quiet" hidden>Change order</button>
     <label>Sort by
       <select id="sort">
@@ -172,6 +173,21 @@
   <h2 id="ask-title"></h2>
   <p id="ask-text"></p>
   <div class="buttons" id="ask-buttons"></div>
+</dialog>
+
+<dialog id="files-dialog" aria-labelledby="files-title">
+  <h2 id="files-title">Play with the screen off</h2>
+  <p>YouTube stops its player when your phone's screen turns off. Playing on is part of their paid Premium. Your own music files do keep playing, with buttons on the lock screen.</p>
+  <p>Choose music files on this device, such as albums you bought or copied from CDs. The site matches them to the songs in the list. They stay in this browser and nobody else gets them.</p>
+  <input type="file" id="files-input" accept="audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav" multiple hidden>
+  <p id="files-status" role="status"></p>
+  <ul id="files-unknown"></ul>
+  <p class="error" id="files-error" role="alert"></p>
+  <div class="buttons">
+    <button type="button" id="files-pick" class="gold">Choose music files</button>
+    <button type="button" id="files-clear" class="plain" hidden>Remove my files</button>
+    <button type="button" class="plain" data-close>Close</button>
+  </div>
 </dialog>
 
 <dialog id="zip-dialog" aria-labelledby="zip-title">
