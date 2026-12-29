@@ -6,7 +6,7 @@ const HOST = "https://www.youtube-nocookie.com";
 const ENDED = 0, PLAYING = 1, BUFFERING = 3;
 
 export class Player {
-  /** on.state(playing), on.time(seconds), on.volume(0-100, muted), on.ended(), on.error(code) */
+  /** on.state(playing), on.time(seconds), on.volume(0-100, muted), on.wholeVolumes(), on.ended(), on.error(code) */
   constructor(box, on) {
     this.box = box;
     this.on = on;
@@ -78,7 +78,11 @@ export class Player {
     }
     // Someone used the volume inside YouTube's own player. Reports right after a change of ours are still the old value.
     const { volume, muted } = data.info || {};
-    if (Date.now() - this.volumeSetAt > 1500 && (typeof volume === "number" || typeof muted === "boolean")) {
+    // We ask for fractions such as 0.4 for very quiet music. YouTube only promises whole numbers, so it may round them.
+    const rounded = typeof volume === "number" && !Number.isInteger(this.volume) && Math.abs(volume - this.volume) < 1 && (muted ?? this.muted) === this.muted;
+    if (rounded) {
+      if (volume === 0 && !this.muted && Date.now() - this.volumeSetAt > 1500) this.on.wholeVolumes(); // rounded to silence
+    } else if (Date.now() - this.volumeSetAt > 1500 && (typeof volume === "number" || typeof muted === "boolean")) {
       const now = [volume ?? this.volume, muted ?? this.muted];
       if (now[0] !== this.volume || now[1] !== this.muted) {
         [this.volume, this.muted] = now;

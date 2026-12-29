@@ -763,7 +763,8 @@ const player = new Player($("player-video"), {
     position = seconds;
     if (Date.now() - rememberedAt > 2000) remember();
   },
-  volume: showVolume,
+  volume: (volume, muted) => showVolume(volume, muted),
+  wholeVolumes: useWholeVolumes,
   ended: () => step(1),
   async error(code) {
     const song = songs.find((s) => s.id === current);
@@ -897,29 +898,54 @@ $("player-next").onclick = () => step(1);
 $("player-toggle").onclick = togglePlay;
 $("player-close").onclick = closePlayer;
 
-/* Volume, remembered in this browser. */
-function showVolume(volume, muted) {
-  const level = muted ? 0 : volume;
-  $("player-volume").value = level;
-  $("player-volume").style.setProperty("--level", `${level}%`);
-  $("player-volume").setAttribute("aria-valuetext", `${level}%`);
-  setIcon($("player-mute"), level === 0 ? "muted" : level < 50 ? "quiet" : "loud", level === 0 ? "Turn sound on" : "Mute");
+/*
+ * Volume, remembered in this browser. Ears notice doublings, not steps: from 1 to 2 sounds like as big a change as from
+ * 50 to 100. So every bit of the slider multiplies the volume, which gives half of its length to volumes under 3.
+ */
+const TOP = 1000, FIRST = 30; // FIRST = the quietest sound; only the very left is silence
+let quietest = 0.1; // becomes 1 when YouTube turns out to round smaller volumes to silence
+try { if (localStorage.getItem("holy-grail-quietest") === "1") quietest = 1; } catch { /* private window */ }
+const toVolume = (spot) => {
+  if (spot <= 0) return 0;
+  const v = quietest * (100 / quietest) ** (Math.max(0, spot - FIRST) / (TOP - FIRST));
+  return v >= 10 ? Math.round(v) : Number(v.toFixed(v >= 1 ? 1 : 2));
+};
+const toSpot = (volume) => (volume <= 0 ? 0 : Math.min(TOP, Math.max(FIRST, Math.round(FIRST + (TOP - FIRST) * Math.log(volume / quietest) / Math.log(100 / quietest)))));
+
+function showVolume(volume, muted, spot = toSpot(volume)) {
+  const slider = $("player-volume"), at = muted ? 0 : spot;
+  slider.value = at;
+  slider.style.setProperty("--level", `${at / TOP * 100}%`);
+  slider.setAttribute("aria-valuetext", `${Math.round(at / TOP * 100)}%`);
+  setIcon($("player-mute"), at === 0 ? "muted" : at < TOP / 2 ? "quiet" : "loud", at === 0 ? "Turn sound on" : "Mute");
   try { localStorage.setItem("holy-grail-volume", JSON.stringify({ volume, muted })); } catch { /* private window */ }
 }
-function changeVolume(volume, muted) {
+function changeVolume(volume, muted, spot) {
   player.setVolume(volume, muted);
-  showVolume(volume, muted);
+  showVolume(volume, muted, spot);
 }
-$("player-volume").oninput = (e) => changeVolume(Number(e.target.value), false);
+/** YouTube made a volume below 1 silent: from now on the slider ends at 1. */
+function useWholeVolumes() {
+  if (quietest === 1) return;
+  quietest = 1;
+  try { localStorage.setItem("holy-grail-quietest", "1"); } catch { /* private window */ }
+  changeVolume(Math.max(1, player.volume), player.muted);
+}
+$("player-volume").oninput = (e) => changeVolume(toVolume(Number(e.target.value)), false, Number(e.target.value));
+$("player-volume").addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const spot = Math.min(TOP, Math.max(0, Number($("player-volume").value) - Math.sign(e.deltaY) * 20));
+  changeVolume(toVolume(spot), false, spot);
+}, { passive: false });
 $("player-mute").onclick = () => {
   const silent = player.muted || player.volume === 0;
-  changeVolume(silent && player.volume === 0 ? 50 : player.volume, !silent);
+  changeVolume(silent && player.volume === 0 ? 10 : player.volume, !silent);
 };
 {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("holy-grail-volume")); } catch { /* private window */ }
-  const volume = Number.isFinite(saved?.volume) ? Math.min(100, Math.max(0, Math.round(saved.volume))) : 100;
-  changeVolume(volume, saved?.muted === true);
+  const volume = Number.isFinite(saved?.volume) ? Math.min(100, Math.max(0, saved.volume)) : 100;
+  changeVolume(volume > 0 ? Math.max(quietest, volume) : 0, saved?.muted === true);
   // iPhones and iPads only let their own buttons set the volume, so a slider would do nothing there.
   const probe = document.createElement("audio");
   probe.volume = 0.5;
