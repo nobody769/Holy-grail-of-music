@@ -778,6 +778,7 @@ function togglePlay() {
 const events = {
   state(playing) {
     if (playing) {
+      if (player === youtube && !youtube.fine) useExtension(false); // it would have answered by now
       misses = 0;
       $("player-note").hidden = !noteStays;
       heard.add(current);
@@ -790,7 +791,7 @@ const events = {
     if (Date.now() - rememberedAt > 2000) remember();
   },
   volume: (volume, muted) => showVolume(volume, muted),
-  wholeVolumes: useWholeVolumes,
+  fine: () => useExtension(true),
   ended: () => step(1),
   async error(code) {
     const song = songs.find((s) => s.id === current);
@@ -827,6 +828,7 @@ function usePlayer(next) {
   player.close();
   player = next;
   player.setVolume(volume, muted);
+  showVolume(volume, muted); // the slider reaches further down for own files
 }
 
 /* Buttons on the lock screen, for people's own files. YouTube's player brings its own. */
@@ -966,17 +968,16 @@ $("player-close").onclick = closePlayer;
 
 /*
  * Volume, remembered in this browser. Ears notice doublings, not steps: from 1 to 2 sounds like as big a change as from
- * 50 to 100. So every bit of the slider multiplies the volume, which gives half of its length to volumes under 3.
+ * 50 to 100. So every bit of the slider multiplies the volume, which leaves plenty of room for quiet music.
  */
 const TOP = 1000, FIRST = 30; // FIRST = the quietest sound; only the very left is silence
-let quietest = 0.1; // becomes 1 when YouTube turns out to round smaller volumes to silence
-try { if (localStorage.getItem("holy-grail-quietest") === "1") quietest = 1; } catch { /* private window */ }
-const toVolume = (spot) => {
-  if (spot <= 0) return 0;
-  const v = quietest * (100 / quietest) ** (Math.max(0, spot - FIRST) / (TOP - FIRST));
-  return v >= 10 ? Math.round(v) : Number(v.toFixed(v >= 1 ? 1 : 2));
-};
-const toSpot = (volume) => (volume <= 0 ? 0 : Math.min(TOP, Math.max(FIRST, Math.round(FIRST + (TOP - FIRST) * Math.log(volume / quietest) / Math.log(100 / quietest)))));
+// YouTube's quietest is 1. The Firefox extension and people's own files go far below that.
+let extension = false;
+try { extension = localStorage.getItem("holy-grail-extension") === "1"; } catch { /* private window */ }
+const quietest = () => (player === filePlayer || extension ? 0.01 : 1);
+const toVolume = (spot) => (spot <= 0 ? 0 : quietest() * (100 / quietest()) ** (Math.max(0, spot - FIRST) / (TOP - FIRST)));
+const toSpot = (volume) => (volume <= 0 ? 0
+  : Math.min(TOP, Math.max(FIRST, Math.round(FIRST + (TOP - FIRST) * Math.log(volume / quietest()) / Math.log(100 / quietest())))));
 
 function showVolume(volume, muted, spot = toSpot(volume)) {
   const slider = $("player-volume"), at = muted ? 0 : spot;
@@ -990,12 +991,12 @@ function changeVolume(volume, muted, spot) {
   player.setVolume(volume, muted);
   showVolume(volume, muted, spot);
 }
-/** YouTube made a volume below 1 silent: from now on the slider ends at 1. */
-function useWholeVolumes() {
-  if (quietest === 1) return;
-  quietest = 1;
-  try { localStorage.setItem("holy-grail-quietest", "1"); } catch { /* private window */ }
-  changeVolume(Math.max(1, player.volume), player.muted);
+/** The extension answered (or is gone): the slider gets its longer (or shorter) range. */
+function useExtension(there) {
+  if (extension === there) return;
+  extension = there;
+  try { localStorage.setItem("holy-grail-extension", there ? "1" : "0"); } catch { /* private window */ }
+  showVolume(player.volume, player.muted);
 }
 $("player-volume").oninput = (e) => changeVolume(toVolume(Number(e.target.value)), false, Number(e.target.value));
 $("player-volume").addEventListener("wheel", (e) => {
@@ -1011,7 +1012,7 @@ $("player-mute").onclick = () => {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("holy-grail-volume")); } catch { /* private window */ }
   const volume = Number.isFinite(saved?.volume) ? Math.min(100, Math.max(0, saved.volume)) : 100;
-  changeVolume(volume > 0 ? Math.max(quietest, volume) : 0, saved?.muted === true);
+  changeVolume(volume, saved?.muted === true);
   // iPhones and iPads only let their own buttons set the volume, so a slider would do nothing there.
   const probe = document.createElement("audio");
   probe.volume = 0.5;

@@ -14,6 +14,10 @@ A shared list of the greatest songs: **<https://nobody769.github.io/Holy-grail-o
 - Every artist has one colour, every album its own shade of it, and singles are only an outline. Albums are looked up on [MusicBrainz](https://musicbrainz.org) while someone is logged in. Whatever is missing is tried again after every added or removed song, and every few minutes while MusicBrainz isn't answering. The pencil changes a wrong one.
 - **Download all as zip** gives you a small downloader that gets every song as an mp3 with [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
+## Quieter than YouTube allows
+
+YouTube's lowest volume is 1%. The extension in `firefox-extension/` turns the player on this site down as far as you like, to 0.01%. It only works on this site's player and collects nothing. Firefox needs it signed: upload the zip at [addons.mozilla.org](https://addons.mozilla.org/developers/).
+
 ## First login
 
 Log in with `admin` / `admin`. You then choose your own username, name and password, and paste two keys:

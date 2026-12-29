@@ -6,7 +6,7 @@ const HOST = "https://www.youtube-nocookie.com";
 const ENDED = 0, PLAYING = 1, BUFFERING = 3;
 
 export class Player {
-  /** on.state(playing), on.time(seconds), on.volume(0-100, muted), on.wholeVolumes(), on.ended(), on.error(code) */
+  /** on.state(playing), on.time(seconds), on.volume(0-100, muted), on.fine(), on.ended(), on.error(code) */
   constructor(box, on) {
     this.box = box;
     this.on = on;
@@ -14,6 +14,7 @@ export class Player {
     this.volume = 100;
     this.muted = false;
     this.volumeSetAt = 0;
+    this.fine = false; // is the Firefox extension there? It can play softer than YouTube's 1
     addEventListener("message", (e) => this.#receive(e));
   }
 
@@ -43,8 +44,15 @@ export class Player {
     this.volume = volume;
     this.muted = muted;
     this.volumeSetAt = Date.now();
-    this.#command("setVolume", volume);
+    // YouTube only takes whole numbers from 1. The extension, if there is one, turns that down further to the exact volume.
+    const whole = this.#whole();
+    this.#send({ holyGrail: "volume", factor: whole ? volume / whole : 1 });
+    this.#command("setVolume", whole);
     this.#command(muted ? "mute" : "unMute");
+  }
+
+  #whole() {
+    return this.volume <= 0 ? 0 : Math.max(1, Math.ceil(this.volume - 1e-6));
   }
 
   toggle() {
@@ -69,6 +77,13 @@ export class Player {
     if (e.origin !== HOST || !this.frame || e.source !== this.frame.contentWindow) return;
     let data;
     try { data = JSON.parse(e.data); } catch { return; }
+    if (data?.holyGrail === "ready") {
+      if (!this.fine) {
+        this.fine = true;
+        this.on.fine();
+      }
+      return;
+    }
     if (!this.ready) {
       this.ready = true;
       clearInterval(this.greeting);
@@ -78,15 +93,12 @@ export class Player {
     }
     // Someone used the volume inside YouTube's own player. Reports right after a change of ours are still the old value.
     const { volume, muted } = data.info || {};
-    // We ask for fractions such as 0.4 for very quiet music. YouTube only promises whole numbers, so it may round them.
-    const rounded = typeof volume === "number" && !Number.isInteger(this.volume) && Math.abs(volume - this.volume) < 1 && (muted ?? this.muted) === this.muted;
-    if (rounded) {
-      if (volume === 0 && !this.muted && Date.now() - this.volumeSetAt > 1500) this.on.wholeVolumes(); // rounded to silence
-    } else if (Date.now() - this.volumeSetAt > 1500 && (typeof volume === "number" || typeof muted === "boolean")) {
-      const now = [volume ?? this.volume, muted ?? this.muted];
-      if (now[0] !== this.volume || now[1] !== this.muted) {
-        [this.volume, this.muted] = now;
-        this.on.volume(...now);
+    if (Date.now() - this.volumeSetAt > 1500 && (typeof volume === "number" || typeof muted === "boolean")) {
+      const own = volume === undefined || volume === this.#whole() ? this.volume : volume;
+      if (own !== this.volume || (muted ?? this.muted) !== this.muted) {
+        this.volume = own;
+        this.muted = muted ?? this.muted;
+        this.on.volume(this.volume, this.muted);
       }
     }
     if (data.event === "onError") this.on.error(Number(data.info));
