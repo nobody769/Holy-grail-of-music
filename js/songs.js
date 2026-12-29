@@ -85,7 +85,7 @@ export const saveAlbums = (me, details) =>
     let changed = false;
     const next = list.map((s) => {
       const d = details.get(s.id);
-      if (!d || s.album !== undefined || s.title !== d.before.title || s.artist !== d.before.artist) return s;
+      if (!d || s.album != null || s.title !== d.before.title || s.artist !== d.before.artist) return s;
       changed = true;
       return { ...s, title: d.title, artist: d.artist, album: d.album, ...(d.year && { year: d.year }) };
     });

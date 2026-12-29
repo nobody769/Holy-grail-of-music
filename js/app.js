@@ -158,7 +158,9 @@ function withHeadings(shown) {
     if (key !== album) {
       album = key;
       const year = song.album ? albumYear(song) : 9999;
-      const name = song.album || (song.album === "" ? "Singles" : me ? "Album not known, add it with the pencil" : "Album not known");
+      const name = song.album || (song.album === "" ? "Singles"
+        : songs.some((s) => s.album === undefined && groupKey(s) === key) ? (me && !albumsPaused ? "Looking up the album" : me ? "Album not looked up yet, trying again soon" : "Album not looked up yet")
+          : me ? "Album not found, add it with the pencil" : "Album not known");
       rows.push(el("li", { className: "album-head" }, el("h3", { textContent: name }), year < 9999 ? el("span", { textContent: year }) : null,
         ordering && song.album && songs.some((s) => s.place !== undefined && groupKey(s) === key)
           ? el("button", { type: "button", className: "link", textContent: "Use the album's order", onclick: () => resetOrder(song) }) : null));
@@ -375,6 +377,7 @@ function duplicateRow({ song, sameVideo, twin }) {
       const result = await list.add(me, song.id, { force: true });
       fresh.add(song.id);
       button.replaceWith("Added");
+      checkAgain();
       show(result.songs);
     } catch (e) {
       button.disabled = false;
@@ -407,6 +410,7 @@ onSubmit("add", async ({ url }, form) => {
     say(parts.join(" "), duplicates.map(duplicateRow));
     if (added.length === 1) $("report").querySelector("p").append(" ", el("button", { type: "button", className: "link", textContent: "Show it in the list", onclick: () => reveal(added[0].id) }));
     $("search").value = "";
+    checkAgain();
     show(result.songs);
   } finally {
     button.textContent = "Add";
@@ -429,10 +433,24 @@ async function findTracks() {
 }
 
 /* Songs without album details are looked up in the background, for whoever is logged in. */
-let albumsPaused = false;
+let albumsPaused = false, albumsTimer = null;
+let askAgain = false; // also songs that weren't found earlier
+function pauseAlbums(e) {
+  if (!(e instanceof Busy)) console.warn(e);
+  albumsPaused = true;
+  clearTimeout(albumsTimer);
+  albumsTimer = setTimeout(() => { albumsPaused = false; findAlbums(); }, 3 * 60_000);
+}
+/** Call before showing a list that a song was added to or removed from: everything unfinished gets another try. */
+function checkAgain() {
+  clearTimeout(albumsTimer);
+  albumsPaused = playbackPaused = false;
+  askAgain = true;
+}
+
 async function findAlbums() {
   if (searching || albumsPaused || !me) return;
-  const seen = new Set(), next = () => songs.find((s) => s.album === undefined && !seen.has(s.id));
+  const seen = new Set(), open = (s) => (s.album === undefined || (askAgain && s.album === null)) && !seen.has(s.id), next = () => songs.find(open);
   let found = new Map();
   const save = async () => {
     if (!found.size) return;
@@ -443,24 +461,25 @@ async function findAlbums() {
   try {
     for (let song = next(); song && me; song = next()) {
       seen.add(song.id);
-      searching = songs.filter((s) => s.album === undefined && !seen.has(s.id)).length + 1;
+      searching = songs.filter(open).length + 1;
       $("totals").textContent = $("totals").textContent.replace(/\. (Finding|Sorting).*|$/, `. Finding albums, ${searching} to go`);
       const artists = [...new Set(songs.map((s) => s.artist))];
-      found.set(song.id, { before: { title: song.title, artist: song.artist }, ...await lookUp(song, artists) });
+      const details = await lookUp(song, artists);
+      if (details.album === null && song.album === null) continue; // still not found
+      found.set(song.id, { before: { title: song.title, artist: song.artist }, ...details });
       if (found.size >= 15) await save();
     }
   } catch (e) {
-    albumsPaused = true; // try again on the next visit
-    if (!(e instanceof Busy)) console.warn(e);
+    pauseAlbums(e);
   }
   try {
     if (me) await save();
     if (!albumsPaused) await findTracks();
   } catch (e) {
-    albumsPaused = true;
-    if (!(e instanceof Busy)) console.warn(e);
+    pauseAlbums(e);
   }
   searching = 0;
+  if (!albumsPaused) askAgain = false;
   render();
   if (next()) findAlbums(); // songs added while saving
 }
@@ -529,7 +548,9 @@ onSubmit("edit", async (data) => {
 async function removeSong(song) {
   if (!await ask("Remove this song?", `${song.title} by ${song.artist} will leave the list.`, [["Remove song", true], ["Cancel", null]])) return;
   try {
-    show(await list.remove(me, song));
+    const left = await list.remove(me, song);
+    checkAgain();
+    show(left);
     if (song.id === current) closePlayer();
     if (ownFiles.delete(song.id)) removeFile(song.id).catch(() => {});
   } catch (e) {

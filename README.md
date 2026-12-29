@@ -11,7 +11,7 @@ A shared list of the greatest songs: **<https://nobody769.github.io/Holy-grail-o
 - Some owners don't allow their videos on other websites. Then the site looks for another upload of the same song that may play here (**Other upload**). If there is none, the song is marked **Only on YouTube** and its button opens YouTube.
 - Anyone can look at the list. Only people with an account can change it.
 - The same song is recognised even when it comes from a different video. Live versions, remixes and covers count as different songs. If it guesses wrong, press **Add anyway**.
-- Every artist has one colour, every album its own shade of it, and singles are only an outline. Albums are looked up on [MusicBrainz](https://musicbrainz.org) while someone is logged in. The pencil changes a wrong one.
+- Every artist has one colour, every album its own shade of it, and singles are only an outline. Albums are looked up on [MusicBrainz](https://musicbrainz.org) while someone is logged in. Whatever is missing is tried again after every added or removed song, and every few minutes while MusicBrainz isn't answering. The pencil changes a wrong one.
 - **Download all as zip** gives you a small downloader that gets every song as an mp3 with [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
 ## First login

@@ -12,11 +12,12 @@ async function ask(what, params) {
     await wait(Math.max(0, last + PAUSE - Date.now()));
     let response = null;
     try {
-      response = await fetch(`https://musicbrainz.org/ws/2/${what}?${new URLSearchParams({ fmt: "json", ...params })}`);
-    } catch { /* offline, or refused for going too fast */ }
+      response = await fetch(`https://musicbrainz.org/ws/2/${what}?${new URLSearchParams({ fmt: "json", ...params })}`,
+        { signal: AbortSignal.timeout(20_000) }); // without a limit, one lost answer would hold up every other song
+    } catch { /* offline, too slow, or refused for going too fast */ }
     last = Date.now();
     if (response?.ok) return response.json();
-    if (response?.status === 404) return {};
+    if ([400, 404].includes(response?.status)) return {};
     await wait(4000 * (attempt + 1));
   }
   throw new Busy("MusicBrainz isn't answering.");
